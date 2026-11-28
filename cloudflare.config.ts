@@ -16,15 +16,16 @@ export default defineConfig({
     },
     env: {
       ASSETS: bindings.assets(),
+      // KV namespace for vinext ISR (Incremental Static Regeneration) cache.
+      // Used by the kvDataAdapter() in vite.config.ts to persist rendered
+      // page data across requests. This is what makes /shop, /, product
+      // pages etc. cacheable — the first request renders + caches the HTML,
+      // subsequent requests within the revalidate window (60-300s) are served
+      // from KV without hitting the Prisma Wasm engine.
+      VINEXT_KV_CACHE: bindings.kv({
+        id: "9a525ff6aa95403e9b77071753fc2531",
+      }),
       // Hyperdrive binding — pools + caches queries to Neon Postgres.
-      // The Hyperdrive config id is read from the HYPERDRIVE_ID env var
-      // so it can be set as a GitHub secret in CI without committing it.
-      // Create the config once with:
-      //   wrangler hyperdrive create wardrobecare-db \
-      //     --connection-string="postgresql://…-pooler…/neondb?sslmode=require"
-      // Then copy the printed `id` into HYPERDRIVE_ID (GitHub secret +
-      // .env for local builds). Left empty, the worker will start but
-      // every DB query will fail with a Hyperdrive-not-configured error.
       HYPERDRIVE: bindings.hyperdrive({
         id: process.env.HYPERDRIVE_ID ?? "",
       }),
