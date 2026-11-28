@@ -252,10 +252,10 @@ async function attachProductRelations(products: Record<string, any>[]): Promise<
 const PRODUCT_COLUMNS = `id, name, slug, description, sku, price, "salePrice", "costPrice",
   currency, "categoryId", "brandId", tags, featured, published, rating, "reviewCount",
   "outOfStock", "freeShipping", "seoTitle", "seoDescription", "seoKeywords",
-  "canonicalUrl", "ogImage", status, "createdAt", "updatedAt"
+  "canonicalUrl", "ogImage", status, "createdAt", "updatedAt"`
 
 const CATEGORY_COLUMNS = `id, name, slug, description, "parentId", image, "order", featured,
-  active, "seoTitle", "seoDescription", "seoKeywords", "createdAt", "updatedAt"
+  active, "seoTitle", "seoDescription", "seoKeywords", "createdAt", "updatedAt"`
 
 export async function getCategories() {
   const parents = await query(`SELECT ${CATEGORY_COLUMNS} FROM "Category" WHERE "parentId" IS NULL ORDER BY "order" ASC`)
