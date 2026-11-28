@@ -1,7 +1,15 @@
 import type { OrderStatus } from '@prisma/client'
-import { db } from '@/lib/db'
-import { Prisma } from '@prisma/client'
+import type { Prisma } from '@prisma/client'
 import { query, queryOne, num, numOrNull } from '@/lib/db-pg'
+
+// Lazy Prisma import — only loads the 200KB Prisma runtime module when
+// a function that actually needs Prisma is called. Customer-facing
+// pages (getProducts, getCategories, etc.) use raw pg and never trigger
+// this import. Admin-only functions call getDb() which lazily imports.
+async function getDb() {
+  const { db } = await import('@/lib/db')
+  return db
+}
 
 // ============================================================
 // CATALOGUE QUERIES
@@ -12,7 +20,7 @@ import { query, queryOne, num, numOrNull } from '@/lib/db-pg'
  * fetching the new SEO Manager columns (seoH1, seoIntroText, seoOgImage,
  * noindex, inSitemap) that may not exist on the production DB yet.
  *
- * Without this, `db.category.findUnique({ include: { ... } })` would emit
+ * Without this, `(await getDb()).category.findUnique({ include: { ... } })` would emit
  * `SELECT * FROM Category` which fails on a DB that hasn't had the SEO
  * migration applied. With explicit `select`, Prisma only fetches the
  * columns listed here.
@@ -269,7 +277,7 @@ export async function getCategories() {
 }
 
 export async function getAllCategories() {
-  return db.category.findMany({
+  return (await getDb()).category.findMany({
     orderBy: { name: 'asc' },
     select: {
       ...CATEGORY_SELECT_BASE,
@@ -329,7 +337,7 @@ export async function getHubData(rootSlug: string, groups: { label: string; subs
   const sections = await Promise.all(
     groups.flatMap((group) =>
       group.subs.map(async (sub) => {
-        const category = await db.category.findUnique({
+        const category = await (await getDb()).category.findUnique({
           where: { slug: sub.slug },
           select: {
             ...CATEGORY_SELECT_BASE,
@@ -537,7 +545,7 @@ export async function getAdminSettings() {
 
 export async function getActiveBanners() {
   const now = new Date()
-  return db.promotionalBanner.findMany({
+  return (await getDb()).promotionalBanner.findMany({
     where: {
       active: true,
       AND: [
@@ -550,7 +558,7 @@ export async function getActiveBanners() {
 }
 
 export async function getFAQs(category?: string) {
-  return db.fAQ.findMany({
+  return (await getDb()).fAQ.findMany({
     where: { published: true, ...(category ? { category } : {}) },
     orderBy: [{ order: 'asc' }, { createdAt: 'asc' }],
   })
@@ -562,7 +570,7 @@ export async function getFAQs(category?: string) {
 
 export async function getCartWithProducts(lines: { productId: string; variantId?: string | null; size?: string | null; quantity: number }[]) {
   if (!lines.length) return []
-  const products = await db.product.findMany({
+  const products = await (await getDb()).product.findMany({
     where: { id: { in: lines.map((l) => l.productId) } },
     select: {
       ...PRODUCT_SELECT_BASE,
@@ -614,39 +622,39 @@ export async function getAdminStats(daysBack: number = 30) {
     avgOrderAgg,
     cancelledOrders,
   ] = await Promise.all([
-    db.order.count({
+    (await getDb()).order.count({
       where: { createdAt: { gte: since } },
     }),
-    db.order.count({
+    (await getDb()).order.count({
       where: {
         createdAt: { gte: since },
         status: { in: ['PENDING', 'PAID', 'PROCESSING', 'READY_FOR_DISPATCH'] },
       },
     }),
-    db.order.count({
+    (await getDb()).order.count({
       where: {
         createdAt: { gte: since },
         status: 'DELIVERED',
       },
     }),
-    db.product.count({ where: { published: true } }),
-    db.productVariant.count({ where: { stock: { lte: 5, gt: 0 } } }),
-    db.productVariant.count({ where: { stock: { lte: 0 } } }),
-    db.user.count({ where: { role: 'CUSTOMER' } }),
+    (await getDb()).product.count({ where: { published: true } }),
+    (await getDb()).productVariant.count({ where: { stock: { lte: 5, gt: 0 } } }),
+    (await getDb()).productVariant.count({ where: { stock: { lte: 0 } } }),
+    (await getDb()).user.count({ where: { role: 'CUSTOMER' } }),
     // New customers (joined in the window)
-    db.user.count({
+    (await getDb()).user.count({
       where: {
         role: 'CUSTOMER',
         createdAt: { gte: since },
       },
     }),
-    db.order.findMany({
+    (await getDb()).order.findMany({
       take: 8,
       orderBy: { createdAt: 'desc' },
       where: { createdAt: { gte: since } },
       include: { items: true, user: true },
     }),
-    db.order.aggregate({
+    (await getDb()).order.aggregate({
       where: {
         createdAt: { gte: since },
         status: { in: ['DELIVERED', 'SHIPPED', 'READY_FOR_DISPATCH'] },
@@ -654,7 +662,7 @@ export async function getAdminStats(daysBack: number = 30) {
       _sum: { total: true },
     }),
     // Refunds total in window
-    db.refund.aggregate({
+    (await getDb()).refund.aggregate({
       where: {
         createdAt: { gte: since },
         status: { in: ['SUCCESS', 'PARTIAL'] },
@@ -662,7 +670,7 @@ export async function getAdminStats(daysBack: number = 30) {
       _sum: { amount: true },
     }),
     // Average order value
-    db.order.aggregate({
+    (await getDb()).order.aggregate({
       where: {
         createdAt: { gte: since },
         status: { notIn: ['CANCELLED'] as OrderStatus[] },
@@ -670,7 +678,7 @@ export async function getAdminStats(daysBack: number = 30) {
       _avg: { total: true },
       _count: true,
     }),
-    db.order.count({
+    (await getDb()).order.count({
       where: {
         createdAt: { gte: since },
         status: 'CANCELLED',
@@ -680,7 +688,7 @@ export async function getAdminStats(daysBack: number = 30) {
 
   // Compute returning customers (ordered in this window AND had a previous order)
   // For perf, just count customers who have >1 order total. Approximate but useful.
-  const returningCustomersResult = await db.$queryRaw<{ count: number }[]>`
+  const returningCustomersResult = await (await getDb()).$queryRaw<{ count: number }[]>`
     SELECT COUNT(*) as count FROM (
       SELECT "userId"
       FROM "Order"
@@ -724,7 +732,7 @@ export async function getTopProducts(limit = 5, sinceDays: number | null = null)
         },
       }
     : {}
-  const items = await db.orderItem.groupBy({
+  const items = await (await getDb()).orderItem.groupBy({
     by: ['productId', 'productName', 'productSlug', 'productImage'],
     where,
     _sum: { quantity: true, totalPrice: true },
@@ -736,7 +744,7 @@ export async function getTopProducts(limit = 5, sinceDays: number | null = null)
 }
 
 export async function getSalesByCategory() {
-  const items = await db.orderItem.findMany({
+  const items = await (await getDb()).orderItem.findMany({
     select: {
       quantity: true,
       totalPrice: true,
@@ -757,7 +765,7 @@ export async function getSalesByCategory() {
 export async function getRevenueTrend(days = 30) {
   const since = new Date()
   since.setDate(since.getDate() - days)
-  const orders = await db.order.findMany({
+  const orders = await (await getDb()).order.findMany({
     where: { createdAt: { gte: since }, status: { notIn: ['CANCELLED'] as OrderStatus[] } },
     select: { createdAt: true, total: true },
     orderBy: { createdAt: 'asc' },
