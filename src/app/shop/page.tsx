@@ -28,7 +28,7 @@ export default async function ShopPage({ searchParams }: { searchParams: SearchP
   const maxPrice = sp.maxPrice ? Number(sp.maxPrice) : undefined
 
   const [products, categories] = await Promise.all([
-    getProducts({ category, search, sort, size, tag, minPrice, maxPrice, limit: 100 }),
+    getProducts({ category, search, sort, size, tag, minPrice, maxPrice, limit: 24 }),
     getCategories(),
   ])
 
