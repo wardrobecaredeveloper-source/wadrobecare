@@ -9,7 +9,7 @@ import { getCurrentStaffUser } from '@/lib/session'
 import { notFound } from 'next/navigation'
 import Link from 'next/link'
 
-export const revalidate = 300
+export const dynamic = 'force-dynamic'
 type Params = Promise<{ slug: string }>
 
 export async function generateMetadata({ params }: { params: Params }) {

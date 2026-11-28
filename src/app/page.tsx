@@ -9,7 +9,7 @@ import { NewArrivals } from '@/components/home/new-arrivals'
 import { InstagramSection } from '@/components/home/instagram-section'
 import { HomeSaleSection } from '@/components/home/home-sale'
 
-export const revalidate = 60
+export const dynamic = 'force-dynamic'
 import {
   getCategories,
   getNewArrivals,

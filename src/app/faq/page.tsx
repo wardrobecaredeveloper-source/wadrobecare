@@ -9,7 +9,6 @@ import {
 } from '@/components/ui/accordion'
 import Link from 'next/link'
 
-export const revalidate = 60
 export const metadata = {
   title: 'FAQs',
   description: 'Common questions about shopping with Wardrobecare Clothing.',
