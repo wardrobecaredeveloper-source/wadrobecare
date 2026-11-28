@@ -1,12 +1,26 @@
 'use server'
 
 import { revalidatePath } from 'next/cache'
-import { supabaseServer, PRODUCT_IMAGES_BUCKET } from '@/lib/supabase/server'
 import { getSession } from '@/lib/session'
 import { db } from '@/lib/db'
 import { writeFile, mkdir } from 'fs/promises'
 import { existsSync } from 'fs'
 import path from 'path'
+
+// Lazy-load Supabase only when an admin actually calls an action that
+// needs it. The Supabase client bundle is ~220 KB (49% of the main
+// index.js's top-level dynamic imports), and this file is the only
+// importer of @/lib/supabase/server. Loading it at module init bloats
+// every cold Worker isolate. The admin image-upload and image-delete
+// actions are called rarely and only from the admin product form, so
+// we pay the import cost only when those actions actually run.
+//
+// Vite/Rollup will emit the Supabase chunk as a separate lazy-loaded
+// file instead of a top-level dynamic import in the main bundle.
+async function getSupabaseServer() {
+  const { supabaseServer, PRODUCT_IMAGES_BUCKET } = await import('@/lib/supabase/server')
+  return { supabaseServer, PRODUCT_IMAGES_BUCKET }
+}
 
 const MAX_FILE_SIZE = 5 * 1024 * 1024 // 5MB
 const ALLOWED_TYPES = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/gif']
@@ -53,6 +67,7 @@ export async function adminUploadProductImage(file: File): Promise<UploadResult>
   const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY
   if (supabaseUrl && supabaseKey) {
     try {
+      const { supabaseServer, PRODUCT_IMAGES_BUCKET } = await getSupabaseServer()
       const supabase = supabaseServer()
       const storagePath = `products/${filename}`
       const { error: uploadError } = await supabase.storage
@@ -161,6 +176,7 @@ export async function adminDeleteProductImage(path: string): Promise<{ ok: boole
     return { ok: true } // No Supabase configured — nothing to delete
   }
 
+  const { supabaseServer, PRODUCT_IMAGES_BUCKET } = await getSupabaseServer()
   const supabase = supabaseServer()
   const { error } = await supabase.storage
     .from(PRODUCT_IMAGES_BUCKET)
