@@ -3,6 +3,7 @@ import Link from 'next/link'
 import { CategoryHubPage, hubMetadata } from '@/components/shop/category-hub'
 
 export const metadata: Metadata = hubMetadata('clothing')
+export const revalidate = 60
 
 const QUICK_LINKS = [
   ['Shop All Clothing', '/shop?category=clothing'],
