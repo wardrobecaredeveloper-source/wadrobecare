@@ -1,6 +1,7 @@
 import type { OrderStatus } from '@prisma/client'
 import { db } from '@/lib/db'
 import { Prisma } from '@prisma/client'
+import { query, queryOne, num, numOrNull } from '@/lib/db-pg'
 
 // ============================================================
 // CATALOGUE QUERIES
@@ -82,15 +83,189 @@ export type ProductWithRelations = Prisma.ProductGetPayload<{
   }
 }>
 
+// ============================================================
+// RAW PG HELPERS (no Prisma Wasm engine — works on Workers free tier)
+// ============================================================
+
+/**
+ * Map a raw pg Product row to the same shape Prisma would return.
+ * Converts numeric strings to numbers, handles nulls.
+ */
+function mapProductRow(row: Record<string, any>): Record<string, any> {
+  return {
+    id: row.id,
+    name: row.name,
+    slug: row.slug,
+    description: row.description,
+    sku: row.sku,
+    price: num(row.price),
+    salePrice: numOrNull(row.salePrice),
+    costPrice: numOrNull(row.costPrice),
+    currency: row.currency,
+    categoryId: row.categoryId,
+    brandId: row.brandId,
+    tags: row.tags,
+    featured: row.featured,
+    published: row.published,
+    rating: numOrNull(row.rating),
+    reviewCount: row.reviewCount,
+    outOfStock: row.outOfStock,
+    freeShipping: row.freeShipping,
+    seoTitle: row.seoTitle,
+    seoDescription: row.seoDescription,
+    seoKeywords: row.seoKeywords,
+    canonicalUrl: row.canonicalUrl,
+    ogImage: row.ogImage,
+    status: row.status,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+  }
+}
+
+function mapVariantRow(row: Record<string, any>): Record<string, any> {
+  return {
+    id: row.id,
+    productId: row.productId,
+    size: row.size,
+    color: row.color,
+    sku: row.sku,
+    price: numOrNull(row.price),
+    stock: row.stock,
+    reservedStock: row.reservedStock,
+    lowStockThreshold: row.lowStockThreshold,
+    weightKg: numOrNull(row.weightKg),
+    imageUrl: row.imageUrl,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+  }
+}
+
+function mapCategoryRow(row: Record<string, any>): Record<string, any> {
+  return {
+    id: row.id,
+    name: row.name,
+    slug: row.slug,
+    description: row.description,
+    parentId: row.parentId,
+    image: row.image,
+    order: row.order,
+    featured: row.featured,
+    active: row.active,
+    seoTitle: row.seoTitle,
+    seoDescription: row.seoDescription,
+    seoKeywords: row.seoKeywords,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+  }
+}
+
+/**
+ * Fetch product relations (images, variants, categories) for a set of
+ * product IDs and attach them to each product object. Uses batch queries
+ * (WHERE ... = ANY($1::text[])) — only 3 extra queries regardless of
+ * product count.
+ */
+async function attachProductRelations(products: Record<string, any>[]): Promise<Record<string, any>[]> {
+  if (products.length === 0) return products
+
+  const productIds = products.map(p => p.id)
+  const categoryIds = [...new Set(products.map(p => p.categoryId).filter(Boolean))] as string[]
+
+  // Fetch images (all products at once)
+  const imageRows = await query(
+    `SELECT id, "productId", url, "altText", position FROM "ProductImage"
+     WHERE "productId" = ANY($1::text[]) ORDER BY position ASC`,
+    [productIds],
+  )
+  const imagesByProduct: Record<string, any[]> = {}
+  for (const img of imageRows) {
+    if (!imagesByProduct[img.productId]) imagesByProduct[img.productId] = []
+    imagesByProduct[img.productId].push({
+      id: img.id, url: img.url, altText: img.altText, position: img.position, productId: img.productId,
+    })
+  }
+
+  // Fetch variants (all products at once)
+  const variantRows = await query(
+    `SELECT id, "productId", size, color, sku, price, stock, "reservedStock",
+            "lowStockThreshold", "weightKg", "imageUrl", "createdAt", "updatedAt"
+     FROM "ProductVariant" WHERE "productId" = ANY($1::text[])`,
+    [productIds],
+  )
+  const variantsByProduct: Record<string, any[]> = {}
+  for (const v of variantRows) {
+    if (!variantsByProduct[v.productId]) variantsByProduct[v.productId] = []
+    variantsByProduct[v.productId].push(mapVariantRow(v))
+  }
+
+  // Fetch categories (all at once)
+  let categoriesById: Record<string, any> = {}
+  if (categoryIds.length > 0) {
+    const catRows = await query(
+      `SELECT id, name, slug, description, "parentId", image, "order", featured, active,
+              "seoTitle", "seoDescription", "seoKeywords", "createdAt", "updatedAt"
+       FROM "Category" WHERE id = ANY($1::text[])`,
+      [categoryIds],
+    )
+    for (const c of catRows) {
+      categoriesById[c.id] = mapCategoryRow(c)
+    }
+    // Fetch parent names
+    const parentIds = [...new Set(Object.values(categoriesById).map((c: any) => c.parentId).filter(Boolean))] as string[]
+    if (parentIds.length > 0) {
+      const parentRows = await query(`SELECT id, name FROM "Category" WHERE id = ANY($1::text[])`, [parentIds])
+      const parentsById: Record<string, string> = {}
+      for (const p of parentRows) parentsById[p.id] = p.name
+      for (const cId of Object.keys(categoriesById)) {
+        const parentId = categoriesById[cId].parentId
+        if (parentId && parentsById[parentId]) {
+          categoriesById[cId].parent = { name: parentsById[parentId] }
+        } else {
+          categoriesById[cId].parent = null
+        }
+      }
+    }
+  }
+
+  // Attach to products
+  for (const p of products) {
+    p.images = imagesByProduct[p.id] || []
+    p.variants = variantsByProduct[p.id] || []
+    p.category = p.categoryId ? (categoriesById[p.categoryId] || null) : null
+  }
+
+  return products
+}
+
+// ============================================================
+// RAW PG QUERY FUNCTIONS (replace Prisma for customer-facing pages)
+// ============================================================
+
+const PRODUCT_COLUMNS = `id, name, slug, description, sku, price, "salePrice", "costPrice",
+  currency, "categoryId", "brandId", tags, featured, published, rating, "reviewCount",
+  "outOfStock", "freeShipping", "seoTitle", "seoDescription", "seoKeywords",
+  "canonicalUrl", "ogImage", status, "createdAt", "updatedAt`
+
+const CATEGORY_COLUMNS = `id, name, slug, description, "parentId", image, "order", featured,
+  active, "seoTitle", "seoDescription", "seoKeywords", "createdAt", "updatedAt`
+
 export async function getCategories() {
-  return db.category.findMany({
-    where: { parentId: null },
-    orderBy: { order: 'asc' },
-    select: {
-      ...CATEGORY_SELECT_BASE,
-      children: { select: CATEGORY_SELECT_BASE, orderBy: { name: 'asc' } },
-    },
-  })
+  const parents = await query(`SELECT ${CATEGORY_COLUMNS} FROM "Category" WHERE "parentId" IS NULL ORDER BY "order" ASC`)
+  const parentIds = parents.map((c: any) => c.id)
+  let children: any[] = []
+  if (parentIds.length > 0) {
+    children = await query(`SELECT ${CATEGORY_COLUMNS} FROM "Category" WHERE "parentId" = ANY($1::text[]) ORDER BY name ASC`, [parentIds])
+  }
+  const childrenByParent: Record<string, any[]> = {}
+  for (const c of children) {
+    const mapped = mapCategoryRow(c)
+    if (!childrenByParent[c.parentId]) childrenByParent[c.parentId] = []
+    childrenByParent[c.parentId].push(mapped)
+  }
+  return parents.map((p: any) => ({
+    ...mapCategoryRow(p),
+    children: childrenByParent[p.id] || [],
+  }))
 }
 
 export async function getAllCategories() {
@@ -105,14 +280,20 @@ export async function getAllCategories() {
 }
 
 export async function getCategoryBySlug(slug: string) {
-  return db.category.findUnique({
-    where: { slug },
-    select: {
-      ...CATEGORY_SELECT_BASE,
-      parent: { select: { name: true } },
-      children: { select: CATEGORY_SELECT_BASE },
-    },
-  })
+  const row = await queryOne(`SELECT ${CATEGORY_COLUMNS} FROM "Category" WHERE slug = $1`, [slug])
+  if (!row) return null
+  const cat = mapCategoryRow(row)
+  // Fetch parent name
+  if (cat.parentId) {
+    const parent = await queryOne(`SELECT name FROM "Category" WHERE id = $1`, [cat.parentId])
+    cat.parent = parent ? { name: parent.name } : null
+  } else {
+    cat.parent = null
+  }
+  // Fetch children
+  const children = await query(`SELECT ${CATEGORY_COLUMNS} FROM "Category" WHERE "parentId" = $1 ORDER BY name ASC`, [cat.id])
+  cat.children = children.map(mapCategoryRow)
+  return cat
 }
 
 
@@ -222,165 +403,124 @@ export async function getProducts(params: {
   publishedOnly?: boolean
 }) {
   const {
-    category,
-    search,
-    sort = 'featured',
-    minPrice,
-    maxPrice,
-    size,
-    tag,
-    limit = 50,
-    featuredOnly,
-    publishedOnly = true,
+    category, search, sort = 'featured', minPrice, maxPrice, size, tag,
+    limit = 50, featuredOnly, publishedOnly = true,
   } = params
 
-  const where: Prisma.ProductWhereInput = {}
-  if (publishedOnly) where.published = true
+  // Build dynamic WHERE clause
+  const conditions: string[] = []
+  const paramsArr: any[] = []
+  let paramIdx = 1
+
+  if (publishedOnly) {
+    conditions.push(`p.published = true`)
+  }
 
   if (category) {
-    const cat = await db.category.findUnique({
-      where: { slug: category },
-      select: { ...CATEGORY_SELECT_BASE, children: { select: CATEGORY_SELECT_BASE } },
-    })
+    // Look up category by slug + children
+    const cat = await queryOne(`SELECT id FROM "Category" WHERE slug = $1`, [category])
     if (cat) {
-      const catIds = [cat.id, ...cat.children.map((c) => c.id)]
-      where.categoryId = { in: catIds }
+      const childCats = await query(`SELECT id FROM "Category" WHERE "parentId" = $1`, [cat.id])
+      const catIds = [cat.id, ...childCats.map((c: any) => c.id)]
+      conditions.push(`p."categoryId" = ANY($${paramIdx}::text[])`)
+      paramsArr.push(catIds)
+      paramIdx++
     }
   }
 
-  // Tag filtering — allows the admin to tag products with multiple
-  // category-like labels and customers can browse by any tag.
   if (tag) {
     const tagNormalized = tag.replace(/-/g, ' ').toLowerCase()
-    where.tags = { contains: tagNormalized }
+    conditions.push(`p.tags ILIKE '%' || $${paramIdx} || '%'`)
+    paramsArr.push(tagNormalized)
+    paramIdx++
   }
 
   if (search) {
-    where.OR = [
-      { name: { contains: search } },
-      { description: { contains: search } },
-      { tags: { contains: search } },
-      { sku: { contains: search } },
-    ]
+    conditions.push(`(p.name ILIKE '%' || $${paramIdx} || '%' OR p.description ILIKE '%' || $${paramIdx} || '%' OR p.tags ILIKE '%' || $${paramIdx} || '%' OR p.sku ILIKE '%' || $${paramIdx} || '%')`)
+    paramsArr.push(search)
+    paramIdx++
   }
 
-  if (minPrice !== undefined || maxPrice !== undefined) {
-    where.price = {}
-    if (minPrice !== undefined) where.price.gte = minPrice
-    if (maxPrice !== undefined) where.price.lte = maxPrice
+  if (minPrice !== undefined) {
+    conditions.push(`p.price >= $${paramIdx}`)
+    paramsArr.push(minPrice)
+    paramIdx++
+  }
+
+  if (maxPrice !== undefined) {
+    conditions.push(`p.price <= $${paramIdx}`)
+    paramsArr.push(maxPrice)
+    paramIdx++
   }
 
   if (size) {
-    where.variants = { some: { size } }
+    conditions.push(`EXISTS (SELECT 1 FROM "ProductVariant" pv WHERE pv."productId" = p.id AND pv.size = $${paramIdx})`)
+    paramsArr.push(size)
+    paramIdx++
   }
 
-  if (featuredOnly) where.featured = true
+  if (featuredOnly) {
+    conditions.push(`p.featured = true`)
+  }
 
-  const orderBy: Prisma.ProductOrderByWithRelationInput =
-    sort === 'newest'
-      ? { createdAt: 'desc' }
-      : sort === 'price-asc'
-        ? { price: 'asc' }
-        : sort === 'price-desc'
-          ? { price: 'desc' }
-          : { featured: 'desc' }
+  const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : ''
 
-  return db.product.findMany({
-    where,
-    orderBy,
-    take: limit,
-    select: {
-      ...PRODUCT_SELECT_BASE,
-      images: { orderBy: { position: 'asc' }, select: { id: true, url: true, altText: true, position: true, productId: true } },
-      variants: true,
-      category: { select: CATEGORY_SELECT_WITH_PARENT },
-    },
-  })
+  const orderByClause =
+    sort === 'newest' ? `ORDER BY p."createdAt" DESC` :
+    sort === 'price-asc' ? `ORDER BY p.price ASC` :
+    sort === 'price-desc' ? `ORDER BY p.price DESC` :
+    `ORDER BY p.featured DESC`
+
+  const rows = await query(
+    `SELECT ${PRODUCT_COLUMNS} FROM "Product" p ${whereClause} ${orderByClause} LIMIT $${paramIdx}`,
+    [...paramsArr, limit],
+  )
+  const products = rows.map(mapProductRow)
+  return attachProductRelations(products)
 }
 
 export async function getProductBySlug(slug: string) {
-  return db.product.findUnique({
-    where: { slug },
-    select: {
-      ...PRODUCT_SELECT_BASE,
-      images: { orderBy: { position: 'asc' }, select: { id: true, url: true, altText: true, position: true, productId: true } },
-      variants: true,
-      category: { select: CATEGORY_SELECT_WITH_PARENT },
-      brand: true,
-      reviews: { where: { published: true }, orderBy: { createdAt: 'desc' } },
-    },
-  })
+  const row = await queryOne(`SELECT ${PRODUCT_COLUMNS} FROM "Product" WHERE slug = $1`, [slug])
+  if (!row) return null
+  const products = await attachProductRelations([mapProductRow(row)])
+  return products[0] || null
 }
 
 export async function getFeaturedProducts(limit = 8) {
-  return db.product.findMany({
-    where: {
-      featured: true,
-      published: true,
-      // Exclude underwear / innerwear / pyjamas from homepage surfaces
-      category: { slug: { notIn: ['innerwear', 'pyjamas'] } },
-      // Also exclude any product whose name mentions "underwear" or "boxer"
-      // (case-insensitive — SQLite's LIKE is case-insensitive by default)
-      NOT: [
-        { name: { contains: 'underwear' } },
-        { name: { contains: 'Underwear' } },
-        { name: { contains: 'boxer' } },
-        { name: { contains: 'Boxer' } },
-      ],
-    },
-    orderBy: { createdAt: 'desc' },
-    take: limit,
-    select: {
-      ...PRODUCT_SELECT_BASE,
-      images: { orderBy: { position: 'asc' }, take: 2, select: { id: true, url: true, altText: true, position: true, productId: true } },
-      variants: true,
-      category: { select: CATEGORY_SELECT_BASE },
-    },
-  })
+  const rows = await query(
+    `SELECT ${PRODUCT_COLUMNS} FROM "Product" p
+     WHERE p.featured = true AND p.published = true
+       AND p."categoryId" NOT IN (SELECT id FROM "Category" WHERE slug IN ('innerwear', 'pyjamas'))
+       AND p.name NOT ILIKE '%underwear%' AND p.name NOT ILIKE '%boxer%'
+     ORDER BY p."createdAt" DESC LIMIT $1`,
+    [limit],
+  )
+  const products = rows.map(mapProductRow)
+  return attachProductRelations(products)
 }
 
 export async function getNewArrivals(limit = 12) {
-  return db.product.findMany({
-    where: {
-      published: true,
-      // Exclude underwear / innerwear / pyjamas from homepage surfaces
-      category: { slug: { notIn: ['innerwear', 'pyjamas'] } },
-      // Also exclude any product whose name mentions "underwear" or "boxer"
-      NOT: [
-        { name: { contains: 'underwear' } },
-        { name: { contains: 'Underwear' } },
-        { name: { contains: 'boxer' } },
-        { name: { contains: 'Boxer' } },
-      ],
-    },
-    orderBy: { createdAt: 'desc' },
-    take: limit,
-    select: {
-      ...PRODUCT_SELECT_BASE,
-      images: { orderBy: { position: 'asc' }, take: 2, select: { id: true, url: true, altText: true, position: true, productId: true } },
-      variants: true,
-      category: { select: CATEGORY_SELECT_BASE },
-    },
-  })
+  const rows = await query(
+    `SELECT ${PRODUCT_COLUMNS} FROM "Product" p
+     WHERE p.published = true
+       AND p."categoryId" NOT IN (SELECT id FROM "Category" WHERE slug IN ('innerwear', 'pyjamas'))
+       AND p.name NOT ILIKE '%underwear%' AND p.name NOT ILIKE '%boxer%'
+     ORDER BY p."createdAt" DESC LIMIT $1`,
+    [limit],
+  )
+  const products = rows.map(mapProductRow)
+  return attachProductRelations(products)
 }
 
 export async function getRelatedProducts(productId: string, categoryId: string, limit = 4) {
-  return db.product.findMany({
-    where: {
-      categoryId,
-      published: true,
-      status: 'ACTIVE',
-      id: { not: productId },
-    },
-    orderBy: { createdAt: 'desc' },
-    take: limit,
-    select: {
-      ...PRODUCT_SELECT_BASE,
-      images: { orderBy: { position: 'asc' }, take: 2, select: { id: true, url: true, altText: true, position: true, productId: true } },
-      variants: true,
-      category: { select: CATEGORY_SELECT_BASE },
-    },
-  })
+  const rows = await query(
+    `SELECT ${PRODUCT_COLUMNS} FROM "Product" p
+     WHERE p."categoryId" = $1 AND p.published = true AND p.status = 'ACTIVE' AND p.id != $2
+     ORDER BY p."createdAt" DESC LIMIT $3`,
+    [categoryId, productId, limit],
+  )
+  const products = rows.map(mapProductRow)
+  return attachProductRelations(products)
 }
 
 // ============================================================
@@ -388,13 +528,11 @@ export async function getRelatedProducts(productId: string, categoryId: string, 
 // ============================================================
 
 export async function getHomepageContent() {
-  const c = await db.homepageContent.findUnique({ where: { id: 'singleton' } })
-  return c
+  return queryOne(`SELECT * FROM "HomepageContent" WHERE id = 'singleton'`)
 }
 
 export async function getAdminSettings() {
-  const s = await db.adminSettings.findUnique({ where: { id: 'singleton' } })
-  return s
+  return queryOne(`SELECT * FROM "AdminSettings" WHERE id = 'singleton'`)
 }
 
 export async function getActiveBanners() {
