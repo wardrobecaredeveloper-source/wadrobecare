@@ -3,30 +3,25 @@
  *
  * WHY THIS EXISTS:
  *   Prisma's Wasm query engine takes ~1.6s of CPU time to compile on
- *   cold Worker isolates. The Cloudflare Workers free-tier CPU limit
- *   is 10ms per request. Every cold-start request that uses Prisma
- *   fails with error 1102 (exceededResources).
+ *   cold Worker isolates. This module provides raw `pg` query access
+ *   WITHOUT Prisma — pure JavaScript, no Wasm, no compilation.
  *
- *   This module provides raw `pg` query access WITHOUT Prisma. The
- *   `pg` package is pure JavaScript (no Wasm, no compilation). Cold
- *   starts use ~10ms CPU (just a TCP connection through Hyperdrive).
+ * WORKERS POOL STRATEGY:
+ *   Hyperdrive's connection string is per-request (short-lived token).
+ *   We cache the pool keyed by connection string — when the string
+ *   matches (same isolate, same request batch), we reuse the cached
+ *   pool. When it changes (new token), we create a new pool.
  *
  * USAGE:
  *   import { query } from '@/lib/db-pg'
  *   const rows = await query('SELECT * FROM "Product" WHERE published = $1', [true])
- *
- * On Cloudflare Workers: uses env.HYPERDRIVE.connectionString (from cloudflare:workers)
- * On Node/Vercel: uses process.env.DATABASE_URL
- *
- * The pool is cached per-isolate (on globalThis). Hyperdrive's
- * connection string is stable per-isolate, so the pool survives
- * across requests in the same isolate.
  */
 
 import type { Pool, PoolConfig, QueryResult } from 'pg'
 
 const globalForPg = globalThis as unknown as {
   __pgPool?: Pool
+  __pgConnStr?: string
 }
 
 function isCloudflareWorkers(): boolean {
@@ -38,8 +33,6 @@ function isCloudflareWorkers(): boolean {
 }
 
 async function getPool(): Promise<Pool> {
-  if (globalForPg.__pgPool) return globalForPg.__pgPool
-
   let connectionString: string | undefined
 
   if (isCloudflareWorkers()) {
@@ -59,24 +52,34 @@ async function getPool(): Promise<Pool> {
     throw new Error('[db-pg] No connection string available (no Hyperdrive binding, no DATABASE_URL)')
   }
 
+  // Reuse cached pool ONLY if the connection string hasn't changed.
+  // Hyperdrive rotates the token in the connection string per request,
+  // so a cached pool with an old string will fail to connect.
+  if (globalForPg.__pgPool && globalForPg.__pgConnStr === connectionString) {
+    return globalForPg.__pgPool
+  }
+
+  // Connection string changed (or first call) — create a new pool.
+  // Close the old pool if it exists.
+  if (globalForPg.__pgPool) {
+    try { await globalForPg.__pgPool.end() } catch {}
+  }
+
   const pgMod: typeof import('pg') = await import('pg')
   const config: PoolConfig = {
     connectionString,
-    max: 5,
+    max: 3,
     idleTimeoutMillis: 30000,
     connectionTimeoutMillis: 10000,
   }
   const pool = new pgMod.Pool(config)
   globalForPg.__pgPool = pool
+  globalForPg.__pgConnStr = connectionString
   return pool
 }
 
 /**
  * Execute a parameterized SQL query. Returns the rows array.
- *
- * @param text  SQL query with $1, $2, ... placeholders
- * @param params  Array of parameter values
- * @returns Array of row objects (column names as keys)
  */
 export async function query<T = Record<string, any>>(
   text: string,
@@ -100,7 +103,6 @@ export async function queryOne<T = Record<string, any>>(
 
 /**
  * Convert a Postgres numeric (returned as string by pg) to a JS number.
- * Prisma wraps these in Prisma.Decimal; we use plain numbers instead.
  */
 export function num(val: any): number {
   if (val === null || val === undefined) return 0

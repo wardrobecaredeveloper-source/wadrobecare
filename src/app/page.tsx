@@ -7,6 +7,7 @@ import { ShopByWorld } from '@/components/home/shop-by-world'
 import { TheEdit } from '@/components/home/the-edit'
 import { NewArrivals } from '@/components/home/new-arrivals'
 import { InstagramSection } from '@/components/home/instagram-section'
+import { HomeSaleSection } from '@/components/home/home-sale'
 
 export const dynamic = 'force-dynamic'
 import {
@@ -20,7 +21,7 @@ import {
 export default async function HomePage() {
   const [categories, newArrivals, featured, content, settings] = await Promise.all([
     getCategories(),
-    getNewArrivals(4),
+    getNewArrivals(10),
     getFeaturedProducts(4),
     getHomepageContent(),
     getAdminSettings(),
@@ -101,6 +102,7 @@ export default async function HomePage() {
         <NewArrivals products={newArrivals} />
 
         {/* 07 — Community */}
+        <HomeSaleSection />
         <InstagramSection
           images={igImages}
           handle={content?.instagramHandle ?? 'wardrobecareng'}
