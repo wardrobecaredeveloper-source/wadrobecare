@@ -1,8 +1,15 @@
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { redirect } from 'next/navigation'
-import { db } from '@/lib/db'
 import { cache } from 'react'
+import { queryOne } from '@/lib/db-pg'
+
+// Lazy Prisma import — only used for permissions, not for the core
+// staff-user check which now uses raw pg.
+async function getDb() {
+  const mod = await import(/* @vite-ignore */ '@/lib/db')
+  return mod.db
+}
 
 /**
  * Get the current authenticated session (server-side).
@@ -36,7 +43,11 @@ export const getCurrentStaffUser = cache(async () => {
   if (!session?.user) return null
   const u = session.user as { id?: string }
   if (!u.id) return null
-  const dbUser = await db.user.findUnique({ where: { id: u.id } })
+  // Use raw pg instead of Prisma — avoids loading the 380KB Prisma runtime
+  const dbUser = await queryOne(
+    `SELECT id, email, name, role, active FROM "User" WHERE id = $1`,
+    [u.id],
+  )
   if (!dbUser || dbUser.role === 'CUSTOMER' || !dbUser.active) return null
   return dbUser
 })

@@ -586,159 +586,92 @@ export async function getCartWithProducts(lines: { productId: string; variantId?
 // ============================================================
 
 export async function getAdminStats(daysBack: number = 30) {
-  const now = new Date()
   const since = new Date()
   since.setDate(since.getDate() - daysBack)
 
   const [
-    totalOrders,
-    pendingOrders,
-    completedOrders,
-    totalProducts,
-    lowStockProducts,
-    outOfStockProducts,
-    customers,
-    newCustomers,
-    recentOrders,
-    revenueAgg,
-    refundsAgg,
-    avgOrderAgg,
-    cancelledOrders,
+    totalOrdersR, pendingOrdersR, completedOrdersR, totalProductsR,
+    lowStockR, outOfStockR, customersR, newCustomersR, recentOrdersR,
+    revenueR, refundsR, avgOrderR, cancelledR, returningR,
   ] = await Promise.all([
-    (await getDb()).order.count({
-      where: { createdAt: { gte: since } },
-    }),
-    (await getDb()).order.count({
-      where: {
-        createdAt: { gte: since },
-        status: { in: ['PENDING', 'PAID', 'PROCESSING', 'READY_FOR_DISPATCH'] },
-      },
-    }),
-    (await getDb()).order.count({
-      where: {
-        createdAt: { gte: since },
-        status: 'DELIVERED',
-      },
-    }),
-    (await getDb()).product.count({ where: { published: true } }),
-    (await getDb()).productVariant.count({ where: { stock: { lte: 5, gt: 0 } } }),
-    (await getDb()).productVariant.count({ where: { stock: { lte: 0 } } }),
-    (await getDb()).user.count({ where: { role: 'CUSTOMER' } }),
-    // New customers (joined in the window)
-    (await getDb()).user.count({
-      where: {
-        role: 'CUSTOMER',
-        createdAt: { gte: since },
-      },
-    }),
-    (await getDb()).order.findMany({
-      take: 8,
-      orderBy: { createdAt: 'desc' },
-      where: { createdAt: { gte: since } },
-      include: { items: true, user: true },
-    }),
-    (await getDb()).order.aggregate({
-      where: {
-        createdAt: { gte: since },
-        status: { in: ['DELIVERED', 'SHIPPED', 'READY_FOR_DISPATCH'] },
-      },
-      _sum: { total: true },
-    }),
-    // Refunds total in window
-    (await getDb()).refund.aggregate({
-      where: {
-        createdAt: { gte: since },
-        status: { in: ['SUCCESS', 'PARTIAL'] },
-      },
-      _sum: { amount: true },
-    }),
-    // Average order value
-    (await getDb()).order.aggregate({
-      where: {
-        createdAt: { gte: since },
-        status: { notIn: ['CANCELLED'] as OrderStatus[] },
-      },
-      _avg: { total: true },
-      _count: true,
-    }),
-    (await getDb()).order.count({
-      where: {
-        createdAt: { gte: since },
-        status: 'CANCELLED',
-      },
-    }),
+    queryOne(`SELECT COUNT(*) as c FROM "Order" WHERE "createdAt" >= $1`, [since]),
+    queryOne(`SELECT COUNT(*) as c FROM "Order" WHERE "createdAt" >= $1 AND status IN ('PENDING','PAID','PROCESSING','READY_FOR_DISPATCH')`, [since]),
+    queryOne(`SELECT COUNT(*) as c FROM "Order" WHERE "createdAt" >= $1 AND status = 'DELIVERED'`, [since]),
+    queryOne(`SELECT COUNT(*) as c FROM "Product" WHERE published = true`),
+    queryOne(`SELECT COUNT(*) as c FROM "ProductVariant" WHERE stock <= 5 AND stock > 0`),
+    queryOne(`SELECT COUNT(*) as c FROM "ProductVariant" WHERE stock <= 0`),
+    queryOne(`SELECT COUNT(*) as c FROM "User" WHERE role = 'CUSTOMER'`),
+    queryOne(`SELECT COUNT(*) as c FROM "User" WHERE role = 'CUSTOMER' AND "createdAt" >= $1`, [since]),
+    query(`SELECT o.id, o."orderNumber", o.status, o.total, o."createdAt", o."userId",
+            u.name as "userName", u.email as "userEmail"
+           FROM "Order" o LEFT JOIN "User" u ON o."userId" = u.id
+           WHERE o."createdAt" >= $1 ORDER BY o."createdAt" DESC LIMIT 8`, [since]),
+    queryOne(`SELECT COALESCE(SUM(total), 0) as s FROM "Order" WHERE "createdAt" >= $1 AND status IN ('DELIVERED','SHIPPED','READY_FOR_DISPATCH')`, [since]),
+    queryOne(`SELECT COALESCE(SUM(amount), 0) as s FROM "Refund" WHERE "createdAt" >= $1 AND status IN ('SUCCESS','PARTIAL')`, [since]),
+    queryOne(`SELECT AVG(total) as a, COUNT(*) as c FROM "Order" WHERE "createdAt" >= $1 AND status != 'CANCELLED'`, [since]),
+    queryOne(`SELECT COUNT(*) as c FROM "Order" WHERE "createdAt" >= $1 AND status = 'CANCELLED'`, [since]),
+    queryOne(`SELECT COUNT(*) as c FROM (SELECT "userId" FROM "Order" WHERE "userId" IS NOT NULL AND "createdAt" >= $1 AND status != 'CANCELLED' GROUP BY "userId" HAVING COUNT(*) > 1) as sub`, [since]),
   ])
 
-  // Compute returning customers (ordered in this window AND had a previous order)
-  // For perf, just count customers who have >1 order total. Approximate but useful.
-  const returningCustomersResult = await (await getDb()).$queryRaw<{ count: number }[]>`
-    SELECT COUNT(*) as count FROM (
-      SELECT "userId"
-      FROM "Order"
-      WHERE "userId" IS NOT NULL
-        AND "createdAt" >= ${since}
-        AND "status" != 'CANCELLED'
-      GROUP BY "userId"
-      HAVING COUNT(*) > 1
-    ) as sub
-  `
-  const returningCustomers = Number(returningCustomersResult[0]?.count ?? 0)
-
   return {
-    totalOrders,
-    pendingOrders,
-    completedOrders,
-    cancelledOrders,
-    totalProducts,
-    lowStockProducts,
-    outOfStockProducts,
-    customers,
-    newCustomers,
-    returningCustomers,
-    recentOrders,
-    revenue: revenueAgg._sum.total ?? 0,
-    refunds: refundsAgg._sum.amount ?? 0,
-    netRevenue: (revenueAgg._sum.total ?? 0) - (refundsAgg._sum.amount ?? 0),
-    avgOrderValue: avgOrderAgg._avg.total ?? 0,
-    ordersForAov: avgOrderAgg._count ?? 0,
+    totalOrders: Number(totalOrdersR?.c ?? 0),
+    pendingOrders: Number(pendingOrdersR?.c ?? 0),
+    completedOrders: Number(completedOrdersR?.c ?? 0),
+    cancelledOrders: Number(cancelledR?.c ?? 0),
+    totalProducts: Number(totalProductsR?.c ?? 0),
+    lowStockProducts: Number(lowStockR?.c ?? 0),
+    outOfStockProducts: Number(outOfStockR?.c ?? 0),
+    customers: Number(customersR?.c ?? 0),
+    newCustomers: Number(newCustomersR?.c ?? 0),
+    returningCustomers: Number(returningR?.c ?? 0),
+    recentOrders: recentOrdersR.map((o: any) => ({
+      id: o.id, orderNumber: o.orderNumber, status: o.status,
+      total: num(o.total), createdAt: o.createdAt,
+      user: o.userId ? { name: o.userName, email: o.userEmail } : null,
+      items: [],
+    })),
+    revenue: num(revenueR?.s),
+    refunds: num(refundsR?.s),
+    netRevenue: num(revenueR?.s) - num(refundsR?.s),
+    avgOrderValue: num(avgOrderR?.a),
+    ordersForAov: Number(avgOrderR?.c ?? 0),
   }
 }
 
 export async function getTopProducts(limit = 5, sinceDays: number | null = null) {
-  const where = sinceDays
-    ? {
-        order: {
-          createdAt: {
-            gte: new Date(Date.now() - sinceDays * 24 * 60 * 60 * 1000),
-          },
-          status: { notIn: ['CANCELLED'] as OrderStatus[] },
-        },
-      }
-    : {}
-  const items = await (await getDb()).orderItem.groupBy({
-    by: ['productId', 'productName', 'productSlug', 'productImage'],
-    where,
-    _sum: { quantity: true, totalPrice: true },
-    _count: true,
-    orderBy: { _sum: { quantity: 'desc' } },
-    take: limit,
-  })
-  return items
+  let whereClause = ''
+  const params: any[] = []
+  if (sinceDays) {
+    const since = new Date(Date.now() - sinceDays * 24 * 60 * 60 * 1000)
+    whereClause = `WHERE o."createdAt" >= $1 AND o.status != 'CANCELLED'`
+    params.push(since)
+  }
+  const paramIdx = params.length + 1
+  return query(
+    `SELECT "productId", "productName", "productSlug", "productImage",
+            SUM(quantity) as "totalQuantity", SUM("totalPrice") as "totalRevenue",
+            COUNT(*) as "orderCount"
+     FROM "OrderItem" oi
+     ${whereClause ? `JOIN "Order" o ON oi."orderId" = o.id ${whereClause}` : ''}
+     GROUP BY "productId", "productName", "productSlug", "productImage"
+     ORDER BY "totalQuantity" DESC LIMIT $${paramIdx}`,
+    [...params, limit],
+  )
 }
 
 export async function getSalesByCategory() {
-  const items = await (await getDb()).orderItem.findMany({
-    select: {
-      quantity: true,
-      totalPrice: true,
-      product: { select: { category: { select: { name: true, parent: { select: { name: true } } } } } },
-    },
-  })
+  const items = await query(
+    `SELECT oi.quantity, oi."totalPrice", c.name as "catName", pc.name as "parentName"
+     FROM "OrderItem" oi
+     JOIN "Product" p ON oi."productId" = p.id
+     JOIN "Category" c ON p."categoryId" = c.id
+     LEFT JOIN "Category" pc ON c."parentId" = pc.id`,
+  )
   const byCat = new Map<string, { revenue: number; quantity: number }>()
   for (const it of items) {
-    const catName = it.product.category.parent?.name ?? it.product.category.name
+    const catName = it.parentName ?? it.catName
     const existing = byCat.get(catName) ?? { revenue: 0, quantity: 0 }
-    existing.revenue += it.totalPrice
+    existing.revenue += num(it.totalPrice)
     existing.quantity += it.quantity
     byCat.set(catName, existing)
   }
@@ -748,12 +681,10 @@ export async function getSalesByCategory() {
 export async function getRevenueTrend(days = 30) {
   const since = new Date()
   since.setDate(since.getDate() - days)
-  const orders = await (await getDb()).order.findMany({
-    where: { createdAt: { gte: since }, status: { notIn: ['CANCELLED'] as OrderStatus[] } },
-    select: { createdAt: true, total: true },
-    orderBy: { createdAt: 'asc' },
-  })
-  // group by day
+  const orders = await query(
+    `SELECT "createdAt", total FROM "Order" WHERE "createdAt" >= $1 AND status != 'CANCELLED' ORDER BY "createdAt" ASC`,
+    [since],
+  )
   const byDay = new Map<string, number>()
   for (let i = days - 1; i >= 0; i--) {
     const d = new Date()
@@ -762,8 +693,8 @@ export async function getRevenueTrend(days = 30) {
     byDay.set(key, 0)
   }
   for (const o of orders) {
-    const key = o.createdAt.toISOString().slice(0, 10)
-    byDay.set(key, (byDay.get(key) ?? 0) + o.total)
+    const key = new Date(o.createdAt).toISOString().slice(0, 10)
+    byDay.set(key, (byDay.get(key) ?? 0) + num(o.total))
   }
   return Array.from(byDay.entries()).map(([date, revenue]) => ({ date, revenue }))
 }
