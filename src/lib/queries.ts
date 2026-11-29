@@ -337,45 +337,33 @@ export async function getHubData(rootSlug: string, groups: { label: string; subs
   const sections = await Promise.all(
     groups.flatMap((group) =>
       group.subs.map(async (sub) => {
-        const category = await (await getDb()).category.findUnique({
-          where: { slug: sub.slug },
-          select: {
-            ...CATEGORY_SELECT_BASE,
-            products: {
-              where: { published: true },
-              orderBy: [{ featured: 'desc' }, { createdAt: 'desc' }],
-              take: 4,
-              select: {
-                ...PRODUCT_SELECT_BASE,
-                images: { orderBy: { position: 'asc' }, take: 1, select: { url: true, altText: true, position: true } },
-              },
-            },
-          },
-        })
-
+        const catRows = await query(`SELECT ${CATEGORY_COLUMNS} FROM "Category" WHERE slug = $1`, [sub.slug])
+        const category = catRows[0] ? mapCategoryRow(catRows[0]) : null
         if (!category) return null
-
+        const prodRows = await query(
+          `SELECT p.id, p.name, p.slug, p.price, p."salePrice"\n           FROM "Product" p WHERE p.published = true AND p."categoryId" = $1\n           ORDER BY p.featured DESC, p."createdAt" DESC LIMIT 4`,
+          [category.id],
+        )
+        const imageRows = prodRows.length > 0
+          ? await query(`SELECT "productId", url, "altText", position FROM "ProductImage" WHERE "productId" = ANY($1::text[]) ORDER BY position ASC`, [prodRows.map(p => p.id)])
+          : []
+        const imagesByProduct: Record<string, any> = {}
+        for (const img of imageRows) { imagesByProduct[img.productId] = img }
+        const mappedProducts = prodRows.map(p => ({
+          id: p.id, name: p.name, slug: p.slug,
+          price: num(p.price), salePrice: numOrNull(p.salePrice),
+          image: imagesByProduct[p.id]?.url ?? null,
+        }))
         return {
           groupLabel: group.label,
           section: {
-            slug: category.slug,
-            name: sub.label,
-            description: sub.description,
-            count: category.products.length,
-            products: category.products.map((product) => ({
-              id: product.id,
-              name: product.name,
-              slug: product.slug,
-              price: product.price,
-              salePrice: product.salePrice,
-              image: product.images[0]?.url ?? null,
-            })),
+            slug: category.slug, name: sub.label, description: sub.description,
+            count: mappedProducts.length, products: mappedProducts,
           },
         }
       }),
     ),
   )
-
   const byGroup = new Map<string, HubSection[]>()
   for (const item of sections) {
     if (!item) continue
@@ -383,7 +371,6 @@ export async function getHubData(rootSlug: string, groups: { label: string; subs
     current.push(item.section)
     byGroup.set(item.groupLabel, current)
   }
-
   const dataGroups = groups
     .map((group) => ({ label: group.label, sections: byGroup.get(group.label) ?? [] }))
     .filter((group) => group.sections.length > 0)
@@ -544,24 +531,19 @@ export async function getAdminSettings() {
 }
 
 export async function getActiveBanners() {
-  const now = new Date()
-  return (await getDb()).promotionalBanner.findMany({
-    where: {
-      active: true,
-      AND: [
-        { OR: [{ startsAt: null }, { startsAt: { lte: now } }] },
-        { OR: [{ endsAt: null }, { endsAt: { gte: now } }] },
-      ],
-    },
-    orderBy: { order: 'asc' },
-  })
+  return query(
+    `SELECT * FROM "PromotionalBanner" WHERE active = true\n     AND ("startsAt" IS NULL OR "startsAt" <= NOW())\n     AND ("endsAt" IS NULL OR "endsAt" >= NOW())\n     ORDER BY "order" ASC`,
+  )
 }
 
 export async function getFAQs(category?: string) {
-  return (await getDb()).fAQ.findMany({
-    where: { published: true, ...(category ? { category } : {}) },
-    orderBy: [{ order: 'asc' }, { createdAt: 'asc' }],
-  })
+  if (category) {
+    return query(
+      `SELECT * FROM "FAQ" WHERE published = true AND category = $1 ORDER BY "order" ASC, "createdAt" ASC`,
+      [category],
+    )
+  }
+  return query(`SELECT * FROM "FAQ" WHERE published = true ORDER BY "order" ASC, "createdAt" ASC`)
 }
 
 // ============================================================
@@ -570,19 +552,15 @@ export async function getFAQs(category?: string) {
 
 export async function getCartWithProducts(lines: { productId: string; variantId?: string | null; size?: string | null; quantity: number }[]) {
   if (!lines.length) return []
-  const products = await (await getDb()).product.findMany({
-    where: { id: { in: lines.map((l) => l.productId) } },
-    select: {
-      ...PRODUCT_SELECT_BASE,
-      images: { orderBy: { position: 'asc' }, take: 1, select: { id: true, url: true, altText: true, position: true, productId: true } },
-      variants: true,
-    },
-  })
+  const productIds = lines.map((l) => l.productId)
+  const prodRows = await query(`SELECT ${PRODUCT_COLUMNS} FROM "Product" WHERE id = ANY($1::text[])`, [productIds])
+  const products = prodRows.map(mapProductRow)
+  await attachProductRelations(products)
   return lines.map((line) => {
-    const p = products.find((p) => p.id === line.productId)
+    const p: any = products.find((p: any) => p.id === line.productId)
     if (!p) return null
     const variant = line.variantId
-      ? p.variants.find((v) => v.id === line.variantId)
+      ? p.variants?.find((v: any) => v.id === line.variantId)
       : undefined
     return {
       ...line,
@@ -590,10 +568,10 @@ export async function getCartWithProducts(lines: { productId: string; variantId?
       slug: p.slug,
       price: variant?.price ?? p.salePrice ?? p.price,
       originalPrice: p.salePrice ? p.price : undefined,
-      image: p.images[0]?.url,
+      image: p.images?.[0]?.url,
       sku: variant?.sku ?? p.sku,
-      inStock: variant ? variant.stock > 0 : p.variants.some((v) => v.stock > 0),
-      maxQuantity: variant?.stock ?? Math.max(...p.variants.map((v) => v.stock), 0),
+      inStock: variant ? variant.stock > 0 : (p.variants?.some((v: any) => v.stock > 0) ?? false),
+      maxQuantity: variant?.stock ?? Math.max(...(p.variants?.map((v: any) => v.stock) ?? [0]), 0),
     }
   }).filter(Boolean)
 }

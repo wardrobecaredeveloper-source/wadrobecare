@@ -9,14 +9,18 @@
 import { pickHomeDeals, type HomeDeals } from '@/lib/deals/home'
 import { DEFAULT_SETTINGS, type Sale, type SaleProduct, type Reason, type SaleItem } from '@/lib/deals/types'
 import { HomeDealsBand } from '@/components/home/home-deals-band'
-import { db } from '@/lib/db'
+// Lazy import — avoids loading Prisma on every page
+async function getDb() {
+  const { db } = await import('@/lib/db')
+  return db
+}
 import { PRODUCT_SELECT_BASE, CATEGORY_SELECT_BASE } from '@/lib/queries'
 
 export async function HomeSaleSection() {
   const now = new Date()
 
   // Fetch active and scheduled sales from DB
-  const salesRows = await db.sale.findMany({
+  const salesRows = await (await getDb()).sale.findMany({
     where: {
       status: { in: ['LIVE', 'SCHEDULED'] },
     },
@@ -62,7 +66,7 @@ export async function HomeSaleSection() {
   for (const s of sales) for (const it of s.items) productIds.add(it.productId)
   if (productIds.size === 0) return null
 
-  const productsRows = await db.product.findMany({
+  const productsRows = await (await getDb()).product.findMany({
     where: { id: { in: [...productIds] } },
     select: {
       ...PRODUCT_SELECT_BASE,
@@ -96,7 +100,7 @@ export async function HomeSaleSection() {
   })
 
   // Fetch deal reasons
-  const reasonsRows = await db.dealReason.findMany({ where: { active: true } }).catch(() => [])
+  const reasonsRows = await (await getDb()).dealReason.findMany({ where: { active: true } }).catch(() => [])
   const reasons: Reason[] = (reasonsRows ?? []).map((r): Reason => ({
     id: r.id,
     label: r.label,
