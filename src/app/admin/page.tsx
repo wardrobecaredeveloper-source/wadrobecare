@@ -21,6 +21,7 @@ import {
   getTopProducts,
   getRevenueTrend,
 } from '@/lib/queries'
+import { query } from '@/lib/db-pg'
 import { formatNGN, formatDateShort } from '@/lib/format'
 import { AdminLayout } from '@/components/admin/admin-layout'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
@@ -38,7 +39,6 @@ import { RevenueAreaChart } from '@/components/admin/charts/revenue-area-chart'
 import { DateRangeTabs } from '@/components/admin/date-range-tabs'
 import { AdminHeaderToolbar } from '@/components/admin/admin-header-toolbar'
 import { AdminSearchTrigger } from '@/components/admin/admin-search-trigger'
-import { db } from '@/lib/db'
 
 export const dynamic = 'force-dynamic'
 
@@ -69,21 +69,18 @@ export default async function AdminDashboardPage({
     getAdminStats(daysBack),
     getTopProducts(5, daysBack),
     getRevenueTrend(daysBack),
-    db.notification.findMany({
-      where: { recipientId: admin.id },
-      orderBy: { createdAt: 'desc' },
-      take: 20,
-      select: {
-        id: true, type: true, title: true, body: true,
-        link: true, read: true, createdAt: true,
-      },
-    }),
+    query(
+      `SELECT id, type, title, body, link, read, "createdAt"
+       FROM "Notification" WHERE "recipientId" = $1
+       ORDER BY "createdAt" DESC LIMIT 20`,
+      [admin.id],
+    ),
   ])
 
   // Serialize for client
-  const notifs = myNotifications.map((n) => ({
+  const notifs = myNotifications.map((n: any) => ({
     ...n,
-    createdAt: n.createdAt.toISOString(),
+    createdAt: new Date(n.createdAt).toISOString(),
   }))
 
   const revenue = stats.revenue
