@@ -18,12 +18,6 @@ export default defineConfig({
   ],
   resolve: {
     conditions: ["workerd", "node", "module"],
-    alias: [
-      {
-        find: /^@prisma\/client$/,
-        replacement: resolve(__dirname, "node_modules/.prisma/client/wasm.js"),
-      },
-    ],
   },
   environments: {
     rsc: {
