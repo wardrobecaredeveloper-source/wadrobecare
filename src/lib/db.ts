@@ -1,14 +1,14 @@
 /**
- * Wardrobecare Prisma client — lazy-loading async Proxy.
+ * Wardrobecare Prisma client — runtime-aware + lazy-loading.
  *
- * `db` is a special Proxy that supports Prisma's method-chaining API
- * (e.g. `await db.product.findMany({ ... })`) while deferring the
- * PrismaClient construction (and the 380KB Wasm compile) to the
- * first actual method call.
- *
- * Importing this module is free. The Wasm engine only loads when
- * a query method is invoked.
+ * PrismaClient is imported STATICALLY so Vite bundles the Wasm engine.
+ * The actual PrismaClient construction (and Wasm compile) is deferred
+ * to first use via the lazy getDb() pattern.
  */
+
+import { PrismaClient } from '@prisma/client'
+import { Pool } from 'pg'
+import { PrismaPg } from '@prisma/adapter-pg'
 
 const globalForPrisma = globalThis as unknown as {
   prisma: any
@@ -44,26 +44,21 @@ async function getClient(): Promise<any> {
 async function buildClient(): Promise<any> {
   if (isCloudflareWorkers()) {
     try {
-      const cfModule: any = await import(/* @vite-ignore */ 'cloudflare:workers')
+      const cfModule: any = await import('cloudflare:workers')
       const hyperdrive = cfModule?.env?.HYPERDRIVE
       if (hyperdrive?.connectionString) {
-        const pgMod: typeof import('pg') = await import(/* @vite-ignore */ 'pg')
-        const adapterMod: typeof import('@prisma/adapter-pg') =
-          await import(/* @vite-ignore */ '@prisma/adapter-pg')
-        const pool = new pgMod.Pool({
+        const pool = new Pool({
           connectionString: hyperdrive.connectionString,
           max: 1,
           idleTimeoutMillis: 10000,
           connectionTimeoutMillis: 10000,
         })
-        const adapter = new adapterMod.PrismaPg(pool)
-        const { PrismaClient } = await import(/* @vite-ignore */ '@prisma/client')
+        const adapter = new PrismaPg(pool)
         return new PrismaClient({ adapter, log: ['error'] })
       }
     } catch (e: any) {
       console.error('[db] Workers Prisma path failed:', e?.message)
     }
-    const { PrismaClient } = await import(/* @vite-ignore */ '@prisma/client')
     return new PrismaClient({
       log: ['error'],
       datasources: process.env.DATABASE_URL
@@ -71,7 +66,7 @@ async function buildClient(): Promise<any> {
         : undefined,
     })
   }
-  const { PrismaClient } = await import(/* @vite-ignore */ '@prisma/client')
+  // Node / Vercel
   const client =
     globalForPrisma.prisma ??
     new PrismaClient({
@@ -85,14 +80,8 @@ async function buildClient(): Promise<any> {
 }
 
 /**
- * Create a deep async Proxy that resolves Prisma's method chain.
- *
- * When code does `await db.product.findMany({ where: ... })`:
- *   1. `db.product` → returns a sub-proxy for the 'product' property
- *   2. `.findMany({ where: ... })` → calls the proxy as a function
- *   3. The function call gets the real client, gets client.product,
- *      calls .findMany({ where: ... }), and returns the result
- *   4. `await` resolves the returned promise
+ * Deep async Proxy that supports Prisma's method-chaining API while
+ * deferring PrismaClient construction to first method call.
  */
 function makeAsyncProxy(path: PropertyKey[]): any {
   const target = async (...args: any[]) => {
@@ -109,7 +98,6 @@ function makeAsyncProxy(path: PropertyKey[]): any {
     }
     return cur(...args)
   }
-  // Make the target thenable so `await db.X` works when X is not called as a function
   target.then = (onFulfilled: any, onRejected: any) =>
     Promise.resolve().then(() => getClient()).then((client) => {
       let cur: any = client
