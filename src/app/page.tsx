@@ -7,7 +7,6 @@ import { ShopByWorld } from '@/components/home/shop-by-world'
 import { TheEdit } from '@/components/home/the-edit'
 import { NewArrivals } from '@/components/home/new-arrivals'
 import { InstagramSection } from '@/components/home/instagram-section'
-import { HomeSaleSection } from '@/components/home/home-sale'
 
 export const dynamic = 'force-dynamic'
 import {
@@ -21,7 +20,7 @@ import {
 export default async function HomePage() {
   const [categories, newArrivals, featured, content, settings] = await Promise.all([
     getCategories(),
-    getNewArrivals(10),
+    getNewArrivals(4),
     getFeaturedProducts(4),
     getHomepageContent(),
     getAdminSettings(),
@@ -94,7 +93,6 @@ export default async function HomePage() {
         <ShopByWorld worlds={worlds} />
 
         {/* 04b — Active sale promotional section */}
-        <HomeSaleSection />
 
         {/* 05 — Featured picks */}
         <TheEdit products={featured} />
