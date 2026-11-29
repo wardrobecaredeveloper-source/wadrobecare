@@ -6,9 +6,14 @@ import { query, queryOne, num, numOrNull } from '@/lib/db-pg'
 // a function that actually needs Prisma is called. Customer-facing
 // pages (getProducts, getCategories, etc.) use raw pg and never trigger
 // this import. Admin-only functions call getDb() which lazily imports.
+//
+// The /* @vite-ignore */ comment forces Vite/Rollup to keep this as a
+// runtime dynamic import instead of statically bundling @/lib/db into
+// the main chunk. Without it, the 380KB Prisma runtime would be loaded
+// at cold start on every page.
 async function getDb() {
-  const { db } = await import('@/lib/db')
-  return db
+  const mod = await import(/* @vite-ignore */ '@/lib/db')
+  return mod.db
 }
 
 // ============================================================

@@ -11,8 +11,8 @@ import { DEFAULT_SETTINGS, type Sale, type SaleProduct, type Reason, type SaleIt
 import { HomeDealsBand } from '@/components/home/home-deals-band'
 // Lazy import — avoids loading Prisma on every page
 async function getDb() {
-  const { db } = await import('@/lib/db')
-  return db
+  const mod = await import(/* @vite-ignore */ '@/lib/db')
+  return mod.db
 }
 import { PRODUCT_SELECT_BASE, CATEGORY_SELECT_BASE } from '@/lib/queries'
 
