@@ -1,6 +1,6 @@
 import { requireStaffWithPermission } from '@/lib/permissions'
 import { getMyPermissionCodes } from '@/lib/permissions'
-import { db } from '@/lib/db'
+import { query, queryOne } from '@/lib/db-pg'
 import { AdminLayout } from '@/components/admin/admin-layout'
 import { PSTabNav, psStatusPill, fmtNGN } from '../_shared'
 import { ShortlistClient } from './shortlist-client'

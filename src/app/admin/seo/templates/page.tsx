@@ -5,7 +5,7 @@ import { AdminLayout } from '@/components/admin/admin-layout'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { getAllTemplates } from '@/lib/seo'
-import { db } from '@/lib/db'
+import { query, queryOne } from '@/lib/db-pg'
 import { SERVICES } from '@/lib/services-data'
 import { TemplatesManager } from './templates-manager'
 

@@ -698,3 +698,10 @@ export async function getRevenueTrend(days = 30) {
   }
   return Array.from(byDay.entries()).map(([date, revenue]) => ({ date, revenue }))
 }
+
+export async function getMyNotifications(userId: string) {
+  return query(
+    'SELECT id, type, title, body, link, read, "createdAt" FROM "Notification" WHERE "recipientId" = $1 ORDER BY "createdAt" DESC LIMIT 20',
+    [userId],
+  )
+}

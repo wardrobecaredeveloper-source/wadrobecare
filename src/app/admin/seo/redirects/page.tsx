@@ -3,7 +3,7 @@ import { requireSuperAdmin } from '@/lib/permissions'
 import { getMyPermissionCodes } from '@/lib/permissions'
 import { AdminLayout } from '@/components/admin/admin-layout'
 import { Button } from '@/components/ui/button'
-import { db } from '@/lib/db'
+import { query, queryOne } from '@/lib/db-pg'
 import { RedirectsManager } from './redirects-manager'
 
 export const dynamic = 'force-dynamic'

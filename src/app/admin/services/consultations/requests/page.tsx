@@ -1,7 +1,7 @@
 import Link from 'next/link'
 import { requireStaffWithPermission } from '@/lib/permissions'
 import { getMyPermissionCodes } from '@/lib/permissions'
-import { db } from '@/lib/db'
+import { query, queryOne } from '@/lib/db-pg'
 import { AdminLayout } from '@/components/admin/admin-layout'
 import { ConsultationTabNav, statusPill, fmtNGN, fmtDateLabel } from '../_shared'
 import { RequestsClient } from './requests-client'

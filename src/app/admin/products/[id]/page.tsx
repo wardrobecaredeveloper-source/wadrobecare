@@ -1,7 +1,7 @@
 import { notFound } from 'next/navigation'
 import { requireAdmin } from '@/lib/session'
 import { getMyPermissionCodes } from '@/lib/permissions'
-import { db } from '@/lib/db'
+import { query, queryOne } from '@/lib/db-pg'
 import { getAllCategories, PRODUCT_SELECT_BASE, CATEGORY_SELECT_WITH_PARENT } from '@/lib/queries'
 import { AdminLayout } from '@/components/admin/admin-layout'
 import { ProductForm } from '@/components/admin/product-form'

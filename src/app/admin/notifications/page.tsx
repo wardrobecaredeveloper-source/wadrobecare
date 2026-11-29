@@ -1,7 +1,7 @@
 import { CheckCheck, BellRing } from 'lucide-react'
 import { requireAdmin } from '@/lib/session'
 import { getMyPermissionCodes } from '@/lib/permissions'
-import { db } from '@/lib/db'
+import { query, queryOne } from '@/lib/db-pg'
 import { AdminLayout } from '@/components/admin/admin-layout'
 import { Card, CardContent } from '@/components/ui/card'
 import { NotificationItem } from '@/components/admin/notification-item'
@@ -18,11 +18,7 @@ export default async function AdminNotificationsPage() {
   const admin = await requireAdmin()
   const perms = await getMyPermissionCodes()
 
-  const notifications = await db.notification.findMany({
-    where: { recipientId: admin.id },
-    orderBy: { createdAt: 'desc' },
-    take: 50,
-  })
+  const notifications = await query('SELECT id, type, title, body, link, read, "createdAt" FROM "Notification" WHERE "recipientId" = $1 ORDER BY "createdAt" DESC LIMIT 20', [admin]);
 
   const unreadCount = notifications.filter((n) => !n.read).length
 

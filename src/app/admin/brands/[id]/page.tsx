@@ -1,7 +1,7 @@
 import { notFound } from 'next/navigation'
 import { requireAdmin } from '@/lib/session'
 import { getMyPermissionCodes } from '@/lib/permissions'
-import { db } from '@/lib/db'
+import { query, queryOne } from '@/lib/db-pg'
 import { AdminLayout } from '@/components/admin/admin-layout'
 import { BrandForm } from '@/components/admin/forms/brand-form'
 

@@ -3,7 +3,7 @@ import Link from 'next/link'
 import { Plus, Search } from 'lucide-react'
 import { requireAdmin } from '@/lib/session'
 import { getMyPermissionCodes } from '@/lib/permissions'
-import { db } from '@/lib/db'
+import { query, queryOne } from '@/lib/db-pg'
 import { PRODUCT_SELECT_BASE, CATEGORY_SELECT_WITH_PARENT, CATEGORY_SELECT_BASE } from '@/lib/queries'
 import { AdminLayout } from '@/components/admin/admin-layout'
 import { Button } from '@/components/ui/button'
@@ -93,20 +93,7 @@ export default async function AdminProductsPage({
     ...c.children.map((ch) => ({ id: ch.id, name: `${c.name} → ${ch.name}` })),
   ])
 
-  const myNotifications = await db.notification.findMany({
-    where: { recipientId: admin.id },
-    orderBy: { createdAt: 'desc' },
-    take: 20,
-    select: {
-      id: true,
-      type: true,
-      title: true,
-      body: true,
-      link: true,
-      read: true,
-      createdAt: true,
-    },
-  })
+  const myNotifications = await query('SELECT id, type, title, body, link, read, "createdAt" FROM "Notification" WHERE "recipientId" = $1 ORDER BY "createdAt" DESC LIMIT 20', [admin]);
   const notifs = myNotifications.map((n) => ({
     ...n,
     createdAt: n.createdAt.toISOString(),

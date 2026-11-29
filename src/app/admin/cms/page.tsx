@@ -5,7 +5,7 @@ import { AdminLayout } from '@/components/admin/admin-layout'
 import { CmsForm } from '@/components/admin/cms-form'
 import { AdminHeaderToolbar } from '@/components/admin/admin-header-toolbar'
 import { AdminSearchTrigger } from '@/components/admin/admin-search-trigger'
-import { db } from '@/lib/db'
+import { query, queryOne } from '@/lib/db-pg'
 
 export const dynamic = 'force-dynamic'
 
@@ -19,20 +19,7 @@ export default async function AdminCmsPage() {
   const perms = await getMyPermissionCodes()
   const content = await getHomepageContent()
 
-  const myNotifications = await db.notification.findMany({
-    where: { recipientId: admin.id },
-    orderBy: { createdAt: 'desc' },
-    take: 20,
-    select: {
-      id: true,
-      type: true,
-      title: true,
-      body: true,
-      link: true,
-      read: true,
-      createdAt: true,
-    },
-  })
+  const myNotifications = await query('SELECT id, type, title, body, link, read, "createdAt" FROM "Notification" WHERE "recipientId" = $1 ORDER BY "createdAt" DESC LIMIT 20', [admin]);
   const notifs = myNotifications.map((n) => ({
     ...n,
     createdAt: n.createdAt.toISOString(),

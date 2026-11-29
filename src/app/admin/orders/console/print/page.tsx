@@ -1,6 +1,6 @@
 import Link from 'next/link'
 import { requireAdmin } from '@/lib/session'
-import { db } from '@/lib/db'
+import { query, queryOne } from '@/lib/db-pg'
 import { formatNGN, formatDate } from '@/lib/format'
 import { colorToCss, isKnownColor } from '@/lib/order-colors'
 import { notFound } from 'next/navigation'

@@ -16,7 +16,7 @@ import { DateRangeTabs } from '@/components/admin/date-range-tabs'
 import { ExportCsvButton } from '@/components/admin/export-csv-button'
 import { AdminHeaderToolbar } from '@/components/admin/admin-header-toolbar'
 import { AdminSearchTrigger } from '@/components/admin/admin-search-trigger'
-import { db } from '@/lib/db'
+import { query, queryOne } from '@/lib/db-pg'
 
 export const dynamic = 'force-dynamic'
 
@@ -50,20 +50,7 @@ export default async function AdminAnalyticsPage({
     getRevenueTrend(daysBack),
   ])
 
-  const myNotifications = await db.notification.findMany({
-    where: { recipientId: admin.id },
-    orderBy: { createdAt: 'desc' },
-    take: 20,
-    select: {
-      id: true,
-      type: true,
-      title: true,
-      body: true,
-      link: true,
-      read: true,
-      createdAt: true,
-    },
-  })
+  const myNotifications = await query('SELECT id, type, title, body, link, read, "createdAt" FROM "Notification" WHERE "recipientId" = $1 ORDER BY "createdAt" DESC LIMIT 20', [admin]);
   const notifs = myNotifications.map((n) => ({
     ...n,
     createdAt: n.createdAt.toISOString(),
