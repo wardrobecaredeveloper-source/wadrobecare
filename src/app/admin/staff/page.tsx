@@ -38,7 +38,7 @@ export default async function AdminStaffPage() {
   const admin = await requireAdmin()
   const perms = await getMyPermissionCodes()
 
-  const staff = await db.user.findMany({
+  const staff = await (await getDb()).user.findMany({
     where: { role: { not: 'CUSTOMER' } },
     include: {
       _count: { select: { orders: true, auditLogs: true } },

@@ -5,7 +5,6 @@
 
 'use server'
 
-import { db } from '@/lib/db'
 import { getSession } from '@/lib/session'
 import {
   initializePaystackTransaction,
@@ -38,7 +37,7 @@ async function writePSEvent(
   opts: { actorType?: string; note?: string | null; actorId?: string | null } = {},
 ) {
   try {
-    await db.pSEvent.create({
+    await (await getDb()).pSEvent.create({
       data: {
         requestId,
         actorId: opts.actorId ?? null,
@@ -64,7 +63,7 @@ async function writePSEvent(
  * Falls back to 1 if no WC-PS-* requests exist yet.
  */
 async function nextPSRef(): Promise<string> {
-  const last = await db.personalShoppingRequest.findFirst({
+  const last = await (await getDb()).personalShoppingRequest.findFirst({
     where: { ref: { startsWith: 'WC-PS-' } },
     orderBy: { ref: 'desc' },
     select: { ref: true },
@@ -107,7 +106,7 @@ function dedupe<T>(xs: T[]): T[] {
 async function resolveSourcingFee(
   tier: 'DELIVERED' | 'IN_PERSON_FITTING',
 ): Promise<number> {
-  const settings = await db.pSServiceSetting.findUnique({ where: { id: 'singleton' } })
+  const settings = await (await getDb()).pSServiceSetting.findUnique({ where: { id: 'singleton' } })
   if (!settings) {
     return tier === 'IN_PERSON_FITTING' ? 50000 : 45000
   }
@@ -125,7 +124,7 @@ async function validatePSPromoCode(
 ): Promise<{ code: string; type: string; value: number; label: string } | null> {
   const upper = code.trim().toUpperCase()
   if (!upper) return null
-  const row = await db.pSPromoCode.findUnique({ where: { code: upper } })
+  const row = await (await getDb()).pSPromoCode.findUnique({ where: { code: upper } })
   if (!row) return null
   if (!row.active) return null
   if (row.expiresAt && row.expiresAt.getTime() < Date.now()) return null
@@ -217,7 +216,7 @@ export async function getPSAvailableSlots(input: {
   )
 
   // Active PSSlots — held or already booked.
-  const heldSlots = await db.pSSlot.findMany({
+  const heldSlots = await (await getDb()).pSSlot.findMany({
     where: {
       date: { gte: rangeStart, lt: rangeEnd },
       OR: [{ heldUntil: null }, { heldUntil: { gt: new Date() } }],
@@ -226,7 +225,7 @@ export async function getPSAvailableSlots(input: {
   })
 
   // Active PS requests (tier=IN_PERSON_FITTING, not CANCELLED/DONE).
-  const booked = await db.personalShoppingRequest.findMany({
+  const booked = await (await getDb()).personalShoppingRequest.findMany({
     where: {
       tier: 'IN_PERSON_FITTING',
       status: { notIn: ['CANCELLED', 'DONE'] },
@@ -362,7 +361,7 @@ export async function createPersonalShoppingRequest(
     const dayEnd = new Date(slotDateObj.getTime() + 24 * 60 * 60 * 1000)
 
     // Active PSSlot at this exact date+start.
-    const heldClash = await db.pSSlot.findFirst({
+    const heldClash = await (await getDb()).pSSlot.findFirst({
       where: {
         date: { gte: dayStart, lt: dayEnd },
         start: d.fitTime,
@@ -378,7 +377,7 @@ export async function createPersonalShoppingRequest(
     }
 
     // Existing paid/active PS request at this exact date+time.
-    const reqClash = await db.personalShoppingRequest.findFirst({
+    const reqClash = await (await getDb()).personalShoppingRequest.findFirst({
       where: {
         tier: 'IN_PERSON_FITTING',
         status: { notIn: ['CANCELLED', 'DONE'] },
@@ -406,7 +405,7 @@ export async function createPersonalShoppingRequest(
     attempts++
     const ref = await nextPSRef()
     try {
-      created = await db.personalShoppingRequest.create({
+      created = await (await getDb()).personalShoppingRequest.create({
         data: {
           ref,
           userId,
@@ -474,7 +473,7 @@ export async function createPersonalShoppingRequest(
   // shortlist builder can read the structured form separately from the
   // flat request row.
   try {
-    await db.pSBrief.create({
+    await (await getDb()).pSBrief.create({
       data: {
         requestId,
         fit: d.fit?.trim() || null,
@@ -496,7 +495,7 @@ export async function createPersonalShoppingRequest(
   // ── PSBriefFlag (if brand/exact/link was detected & customer ack'd) ──
   if (d.brandTerms && d.brandTerms.length && d.brandChoice) {
     try {
-      await db.pSBriefFlag.create({
+      await (await getDb()).pSBriefFlag.create({
         data: {
           requestId,
           terms: d.brandTerms.join(', '),
@@ -515,7 +514,7 @@ export async function createPersonalShoppingRequest(
   if (d.tier === 'IN_PERSON_FITTING' && slotDateObj && d.fitTime) {
     const holdUntil = new Date(Date.now() + PS_HOLD_SECONDS * 1000)
     try {
-      await db.pSSlot.create({
+      await (await getDb()).pSSlot.create({
         data: {
           requestId,
           date: slotDateObj,
@@ -537,7 +536,7 @@ export async function createPersonalShoppingRequest(
   // ── Promo code usage bump ───────────────────────────────────────
   if (promo) {
     try {
-      await db.pSPromoCode.update({
+      await (await getDb()).pSPromoCode.update({
         where: { code: promo.code },
         data: { timesUsed: { increment: 1 } },
       })
@@ -579,7 +578,7 @@ export async function createPersonalShoppingRequest(
 export async function initializePSPayment(requestId: string) {
   if (!requestId) return { ok: false, error: 'Missing request id.' } as const
 
-  const req = await db.personalShoppingRequest.findUnique({
+  const req = await (await getDb()).personalShoppingRequest.findUnique({
     where: { id: requestId },
     select: {
       id: true,
@@ -601,7 +600,7 @@ export async function initializePSPayment(requestId: string) {
     // Promo code brought the sourcing fee to zero — nothing to charge.
     // Stamp paidAt so the staff see the request as ready to accept.
     try {
-      await db.personalShoppingRequest.update({
+      await (await getDb()).personalShoppingRequest.update({
         where: { id: req.id },
         data: { paidAt: new Date() },
       })
@@ -625,7 +624,7 @@ export async function initializePSPayment(requestId: string) {
 
   // Persist the reference so the webhook + verify can find the row.
   try {
-    await db.personalShoppingRequest.update({
+    await (await getDb()).personalShoppingRequest.update({
       where: { id: req.id },
       data: { paymentReference: reference },
     })
@@ -706,7 +705,7 @@ export async function initializePSPayment(requestId: string) {
 export async function confirmPSPayment(reference: string) {
   if (!reference) return { ok: false, error: 'Missing payment reference.' } as const
 
-  const req = await db.personalShoppingRequest.findUnique({
+  const req = await (await getDb()).personalShoppingRequest.findUnique({
     where: { paymentReference: reference },
     select: {
       id: true,
@@ -789,7 +788,7 @@ export async function confirmPSPayment(reference: string) {
 export async function getShortlistByToken(token: string) {
   if (!token || !token.trim()) return null
 
-  const shortlist = await db.pSShortlist.findUnique({
+  const shortlist = await (await getDb()).pSShortlist.findUnique({
     where: { token: token.trim() },
     select: {
       id: true,
@@ -805,7 +804,7 @@ export async function getShortlistByToken(token: string) {
   if (!shortlist.sentAt) return null // not yet sent to the customer
 
   const [items, request] = await Promise.all([
-    db.pSShortlistItem.findMany({
+    (await getDb()).pSShortlistItem.findMany({
       where: { shortlistId: shortlist.id },
       orderBy: { createdAt: 'asc' },
       select: {
@@ -823,7 +822,7 @@ export async function getShortlistByToken(token: string) {
         createdAt: true,
       },
     }),
-    db.personalShoppingRequest.findUnique({
+    (await getDb()).personalShoppingRequest.findUnique({
       where: { id: shortlist.requestId },
       select: {
         ref: true,
@@ -902,7 +901,7 @@ export async function submitItemDecision(
   }
   const decisionValue = decision as (typeof decisionValues)[number]
 
-  const shortlist = await db.pSShortlist.findUnique({
+  const shortlist = await (await getDb()).pSShortlist.findUnique({
     where: { token: token.trim() },
     select: { id: true, requestId: true, sentAt: true },
   })
@@ -910,7 +909,7 @@ export async function submitItemDecision(
     return { ok: false, error: 'Shortlist not found.' } as const
   }
 
-  const item = await db.pSShortlistItem.findUnique({
+  const item = await (await getDb()).pSShortlistItem.findUnique({
     where: { id: itemId },
     select: { id: true, shortlistId: true, name: true, decision: true },
   })
@@ -919,7 +918,7 @@ export async function submitItemDecision(
   }
 
   try {
-    await db.pSShortlistItem.update({
+    await (await getDb()).pSShortlistItem.update({
       where: { id: itemId },
       data: {
         decision: decisionValue,
@@ -970,7 +969,7 @@ export async function requestMoreItems(token: string, note: string) {
     } as const
   }
 
-  const shortlist = await db.pSShortlist.findUnique({
+  const shortlist = await (await getDb()).pSShortlist.findUnique({
     where: { token: token.trim() },
     select: { id: true, requestId: true, sentAt: true },
   })
@@ -1013,7 +1012,7 @@ export async function requestMoreItems(token: string, note: string) {
 export async function payForItems(requestId: string) {
   if (!requestId) return { ok: false, error: 'Missing request id.' } as const
 
-  const req = await db.personalShoppingRequest.findUnique({
+  const req = await (await getDb()).personalShoppingRequest.findUnique({
     where: { id: requestId },
     select: {
       id: true,
@@ -1033,7 +1032,7 @@ export async function payForItems(requestId: string) {
     } as const
   }
 
-  const shortlist = await db.pSShortlist.findUnique({
+  const shortlist = await (await getDb()).pSShortlist.findUnique({
     where: { requestId },
     select: { id: true, sentAt: true },
   })
@@ -1044,7 +1043,7 @@ export async function payForItems(requestId: string) {
     } as const
   }
 
-  const keptItems = await db.pSShortlistItem.findMany({
+  const keptItems = await (await getDb()).pSShortlistItem.findMany({
     where: { shortlistId: shortlist.id, decision: 'KEEP' },
     select: { id: true, name: true, price: true },
   })
@@ -1116,7 +1115,7 @@ export async function payForItems(requestId: string) {
   }
 
   try {
-    await db.personalShoppingRequest.update({
+    await (await getDb()).personalShoppingRequest.update({
       where: { id: req.id },
       data: { paymentMethod: 'link' },
     })

@@ -62,7 +62,7 @@ export default async function AdminProductsPage({
   }
 
   const [products, totalCount] = await Promise.all([
-    db.product.findMany({
+    (await getDb()).product.findMany({
       where,
       orderBy: { createdAt: 'desc' },
       skip,
@@ -74,11 +74,11 @@ export default async function AdminProductsPage({
         category: { select: CATEGORY_SELECT_WITH_PARENT },
       },
     }),
-    db.product.count({ where }),
+    (await getDb()).product.count({ where }),
   ])
 
   const totalPages = Math.max(1, Math.ceil(totalCount / PAGE_SIZE))
-  const categories = await db.category.findMany({
+  const categories = await (await getDb()).category.findMany({
     where: { parentId: null },
     select: {
       ...CATEGORY_SELECT_BASE,

@@ -1,5 +1,4 @@
 import { verifyPayment } from '@/actions/store'
-import { db } from '@/lib/db'
 import { redirect } from 'next/navigation'
 import Link from 'next/link'
 
@@ -44,7 +43,7 @@ export default async function VerifyPage({ searchParams }: { searchParams: Searc
   }
 
   // Fetch order details for confirmation page
-  const order = await db.order.findUnique({
+  const order = await (await getDb()).order.findUnique({
     where: { orderNumber: result.orderNumber },
     include: { items: true },
   })

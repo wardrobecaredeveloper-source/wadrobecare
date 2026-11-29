@@ -4,7 +4,6 @@ import { Footer } from '@/components/layout/footer'
 import { AccountShell } from '@/components/account/account-shell'
 import { AddressManager } from '@/components/account/address-manager'
 import { requireUser } from '@/lib/session'
-import { db } from '@/lib/db'
 
 export const dynamic = 'force-dynamic'
 export const metadata: Metadata = {
@@ -15,7 +14,7 @@ export const metadata: Metadata = {
 export default async function AddressesPage() {
   const user = await requireUser()
 
-  const addresses = await db.address.findMany({
+  const addresses = await (await getDb()).address.findMany({
     where: { userId: user.id },
     orderBy: [{ isDefault: 'desc' }, { createdAt: 'desc' }],
   })

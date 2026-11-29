@@ -20,7 +20,7 @@ export default async function AdminShippingPage() {
   const admin = await requireAdmin()
   const perms = await getMyPermissionCodes()
 
-  const zones = await db.shippingZone.findMany({
+  const zones = await (await getDb()).shippingZone.findMany({
     include: {
       methods: { orderBy: { baseCost: 'asc' } },
       _count: { select: { orders: true } },

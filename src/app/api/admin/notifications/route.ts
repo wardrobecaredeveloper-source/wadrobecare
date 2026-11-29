@@ -1,7 +1,6 @@
 import { NextResponse } from 'next/server'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
-import { db } from '@/lib/db'
 
 export const dynamic = 'force-dynamic'
 
@@ -15,7 +14,7 @@ export async function GET() {
     return NextResponse.json({ notifications: [] }, { status: 401 })
   }
 
-  const notifications = await db.notification.findMany({
+  const notifications = await (await getDb()).notification.findMany({
     where: { recipientId: userId },
     orderBy: { createdAt: 'desc' },
     take: 20,

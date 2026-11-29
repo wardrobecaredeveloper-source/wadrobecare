@@ -22,7 +22,7 @@ export default async function EditProductPage({
   const perms = await getMyPermissionCodes()
   const { id } = await params
   const [product, categories] = await Promise.all([
-    db.product.findUnique({
+    (await getDb()).product.findUnique({
       where: { id },
       select: {
         ...PRODUCT_SELECT_BASE,

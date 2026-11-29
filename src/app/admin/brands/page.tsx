@@ -34,7 +34,7 @@ export default async function AdminBrandsPage({
   const perms = await getMyPermissionCodes()
   const { q } = await searchParams
 
-  const brands = await db.brand.findMany({
+  const brands = await (await getDb()).brand.findMany({
     where: q
       ? {
           OR: [

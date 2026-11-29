@@ -32,7 +32,7 @@ export default async function AdminSalesPage({ searchParams }: { searchParams: S
   const sp = await searchParams
   const statusFilter = sp.status || 'all'
 
-  const sales = await db.sale.findMany({
+  const sales = await (await getDb()).sale.findMany({
     orderBy: { createdAt: 'desc' },
     include: {
       items: { select: { productId: true, pct: true } },

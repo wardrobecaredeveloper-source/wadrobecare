@@ -16,7 +16,6 @@
  * of JSON columns. A BookingEvent row is written for every status transition.
  */
 
-import { db } from '@/lib/db'
 import { requireStaffWithPermission } from '@/lib/permissions'
 import { auditLog } from '@/lib/audit'
 import { z } from 'zod'
@@ -40,7 +39,7 @@ async function writeBookingEvent(
   opts?: { actorId?: string; actorType?: string; note?: string; channel?: string },
 ) {
   try {
-    await db.bookingEvent.create({
+    await (await getDb()).bookingEvent.create({
       data: {
         bookingId,
         actorId: opts?.actorId ?? null,
@@ -67,7 +66,7 @@ export async function adminAssignStylist(bookingId: string, stylistId: string | 
   // Validate stylist — must be a non-customer user
   let stylist: { id: string; name: string | null; email: string } | null = null
   if (stylistId) {
-    stylist = await db.user.findUnique({
+    stylist = await (await getDb()).user.findUnique({
       where: { id: stylistId },
       select: { id: true, name: true, email: true, role: true },
     })
@@ -79,11 +78,11 @@ export async function adminAssignStylist(bookingId: string, stylistId: string | 
     }
   }
 
-  const booking = await db.consultationBooking.findUnique({ where: { id: bookingId } })
+  const booking = await (await getDb()).consultationBooking.findUnique({ where: { id: bookingId } })
   if (!booking) return { ok: false, error: 'Booking not found.' } as const
 
   try {
-    await db.consultationBooking.update({
+    await (await getDb()).consultationBooking.update({
       where: { id: bookingId },
       data: { assignedStylistId: stylistId },
     })
@@ -121,7 +120,7 @@ export async function adminAssignStylist(bookingId: string, stylistId: string | 
 
 export async function adminConfirmPaidBooking(bookingId: string) {
   const admin = await requireStaffWithPermission('service.enquiry.manage')
-  const b = await db.consultationBooking.findUnique({
+  const b = await (await getDb()).consultationBooking.findUnique({
     where: { id: bookingId },
     select: { id: true, bookingNumber: true, status: true, assignedStylistId: true },
   })
@@ -133,7 +132,7 @@ export async function adminConfirmPaidBooking(bookingId: string) {
     return { ok: false, error: 'Assign a stylist first.' } as const
   }
   try {
-    await db.consultationBooking.update({
+    await (await getDb()).consultationBooking.update({
       where: { id: bookingId },
       data: { status: 'CONFIRMED' },
     })
@@ -164,7 +163,7 @@ export async function adminConfirmPaidBooking(bookingId: string) {
 
 export async function adminStartSession(bookingId: string) {
   const admin = await requireStaffWithPermission('service.enquiry.manage')
-  const b = await db.consultationBooking.findUnique({
+  const b = await (await getDb()).consultationBooking.findUnique({
     where: { id: bookingId },
     select: { id: true, bookingNumber: true, status: true },
   })
@@ -174,7 +173,7 @@ export async function adminStartSession(bookingId: string) {
   }
   if (b.status === 'IN_SESSION') return { ok: true, alreadyStarted: true } as const
   try {
-    await db.consultationBooking.update({
+    await (await getDb()).consultationBooking.update({
       where: { id: bookingId },
       data: { status: 'IN_SESSION', sessionStartedAt: new Date() },
     })
@@ -204,7 +203,7 @@ export async function adminAddSessionTime(bookingId: string, minutes: number) {
   if (!Number.isFinite(minutes) || minutes <= 0 || minutes > 600) {
     return { ok: false, error: 'Minutes must be between 1 and 600.' } as const
   }
-  const b = await db.consultationBooking.findUnique({
+  const b = await (await getDb()).consultationBooking.findUnique({
     where: { id: bookingId },
     select: { id: true, bookingNumber: true, status: true, elapsedMinutes: true },
   })
@@ -213,7 +212,7 @@ export async function adminAddSessionTime(bookingId: string, minutes: number) {
     return { ok: false, error: 'Session must be running to add time.' } as const
   }
   try {
-    await db.consultationBooking.update({
+    await (await getDb()).consultationBooking.update({
       where: { id: bookingId },
       data: { elapsedMinutes: { increment: Math.round(minutes) } },
     })
@@ -239,7 +238,7 @@ export async function adminAddAuditItem(bookingId: string, input: z.infer<typeof
   if (!parsed.success) {
     return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid audit item.' } as const
   }
-  const b = await db.consultationBooking.findUnique({
+  const b = await (await getDb()).consultationBooking.findUnique({
     where: { id: bookingId },
     select: { id: true, bookingNumber: true, status: true },
   })
@@ -248,7 +247,7 @@ export async function adminAddAuditItem(bookingId: string, input: z.infer<typeof
     return { ok: false, error: 'Audit items can only be added while the session is running.' } as const
   }
   try {
-    await db.auditItem.create({
+    await (await getDb()).auditItem.create({
       data: {
         bookingId,
         name: parsed.data.item.trim(),
@@ -266,7 +265,7 @@ export async function adminAddAuditItem(bookingId: string, input: z.infer<typeof
 
 export async function adminRemoveAuditItem(bookingId: string, index: number) {
   await requireStaffWithPermission('service.enquiry.manage')
-  const b = await db.consultationBooking.findUnique({
+  const b = await (await getDb()).consultationBooking.findUnique({
     where: { id: bookingId },
     select: { id: true, status: true },
   })
@@ -278,7 +277,7 @@ export async function adminRemoveAuditItem(bookingId: string, index: number) {
     return { ok: false, error: 'Invalid item index.' } as const
   }
   // Resolve the index → concrete row by ordering on createdAt (stable).
-  const items = await db.auditItem.findMany({
+  const items = await (await getDb()).auditItem.findMany({
     where: { bookingId },
     orderBy: { createdAt: 'asc' },
     select: { id: true },
@@ -288,7 +287,7 @@ export async function adminRemoveAuditItem(bookingId: string, index: number) {
   if (items.length === 0) {
     return { ok: false, error: 'Invalid item index.' } as const
   }
-  await db.auditItem.deleteMany({ where: { id: items[0].id } })
+  await (await getDb()).auditItem.deleteMany({ where: { id: items[0].id } })
   revalidatePath('/admin/services/consultations')
   return { ok: true } as const
 }
@@ -306,7 +305,7 @@ export async function adminAddOutfitPhoto(bookingId: string, input: z.infer<type
   if (!parsed.success) {
     return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid outfit.' } as const
   }
-  const b = await db.consultationBooking.findUnique({
+  const b = await (await getDb()).consultationBooking.findUnique({
     where: { id: bookingId },
     select: { id: true, status: true },
   })
@@ -314,9 +313,9 @@ export async function adminAddOutfitPhoto(bookingId: string, input: z.infer<type
   if (b.status !== 'IN_SESSION') {
     return { ok: false, error: 'Photos can only be added while the session is running.' } as const
   }
-  const count = await db.outfitPhoto.count({ where: { bookingId } })
+  const count = await (await getDb()).outfitPhoto.count({ where: { bookingId } })
   const nextNumber = count + 1
-  await db.outfitPhoto.create({
+  await (await getDb()).outfitPhoto.create({
     data: {
       bookingId,
       number: nextNumber,
@@ -330,7 +329,7 @@ export async function adminAddOutfitPhoto(bookingId: string, input: z.infer<type
 
 export async function adminRemoveOutfitPhoto(bookingId: string, index: number) {
   await requireStaffWithPermission('service.enquiry.manage')
-  const b = await db.consultationBooking.findUnique({
+  const b = await (await getDb()).consultationBooking.findUnique({
     where: { id: bookingId },
     select: { id: true, status: true },
   })
@@ -342,7 +341,7 @@ export async function adminRemoveOutfitPhoto(bookingId: string, index: number) {
     return { ok: false, error: 'Invalid photo index.' } as const
   }
   // Resolve the index → concrete row by ordering on number (stable 1, 2, 3 …).
-  const photos = await db.outfitPhoto.findMany({
+  const photos = await (await getDb()).outfitPhoto.findMany({
     where: { bookingId },
     orderBy: { number: 'asc' },
     select: { id: true },
@@ -352,13 +351,13 @@ export async function adminRemoveOutfitPhoto(bookingId: string, index: number) {
   if (photos.length === 0) {
     return { ok: false, error: 'Invalid photo index.' } as const
   }
-  await db.outfitPhoto.delete({ where: { id: photos[0].id } })
+  await (await getDb()).outfitPhoto.delete({ where: { id: photos[0].id } })
   // Renumber the remaining photos so they stay sequential 1, 2, 3 …
   // We process in ascending order so each target slot (i+1) is already
   // free — either vacated by the delete or vacated by the previous row
   // we just renumbered. This keeps the [bookingId, number] unique
   // constraint happy without needing temp placeholders.
-  const remaining = await db.outfitPhoto.findMany({
+  const remaining = await (await getDb()).outfitPhoto.findMany({
     where: { bookingId },
     orderBy: { number: 'asc' },
     select: { id: true, number: true },
@@ -366,7 +365,7 @@ export async function adminRemoveOutfitPhoto(bookingId: string, index: number) {
   for (let i = 0; i < remaining.length; i++) {
     const target = i + 1
     if (remaining[i].number === target) continue
-    await db.outfitPhoto.update({
+    await (await getDb()).outfitPhoto.update({
       where: { id: remaining[i].id },
       data: { number: target },
     })
@@ -388,7 +387,7 @@ export async function adminAddGapItem(bookingId: string, input: z.infer<typeof g
   if (!parsed.success) {
     return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid gap item.' } as const
   }
-  const b = await db.consultationBooking.findUnique({
+  const b = await (await getDb()).consultationBooking.findUnique({
     where: { id: bookingId },
     select: { id: true, status: true },
   })
@@ -396,7 +395,7 @@ export async function adminAddGapItem(bookingId: string, input: z.infer<typeof g
   if (b.status !== 'IN_SESSION') {
     return { ok: false, error: 'Gap items can only be added while the session is running.' } as const
   }
-  await db.gapItem.create({
+  await (await getDb()).gapItem.create({
     data: {
       bookingId,
       name: parsed.data.item.trim(),
@@ -409,7 +408,7 @@ export async function adminAddGapItem(bookingId: string, input: z.infer<typeof g
 
 export async function adminRemoveGapItem(bookingId: string, index: number) {
   await requireStaffWithPermission('service.enquiry.manage')
-  const b = await db.consultationBooking.findUnique({
+  const b = await (await getDb()).consultationBooking.findUnique({
     where: { id: bookingId },
     select: { id: true, status: true },
   })
@@ -421,7 +420,7 @@ export async function adminRemoveGapItem(bookingId: string, index: number) {
     return { ok: false, error: 'Invalid gap index.' } as const
   }
   // Resolve the index → concrete row by ordering on createdAt (stable).
-  const gaps = await db.gapItem.findMany({
+  const gaps = await (await getDb()).gapItem.findMany({
     where: { bookingId },
     orderBy: { createdAt: 'asc' },
     select: { id: true },
@@ -431,7 +430,7 @@ export async function adminRemoveGapItem(bookingId: string, index: number) {
   if (gaps.length === 0) {
     return { ok: false, error: 'Invalid gap index.' } as const
   }
-  await db.gapItem.deleteMany({ where: { id: gaps[0].id } })
+  await (await getDb()).gapItem.deleteMany({ where: { id: gaps[0].id } })
   revalidatePath('/admin/services/consultations')
   return { ok: true } as const
 }
@@ -440,7 +439,7 @@ export async function adminRemoveGapItem(bookingId: string, index: number) {
 
 export async function adminSendExtraTimeLink(bookingId: string) {
   const admin = await requireStaffWithPermission('service.enquiry.manage')
-  const b = await db.consultationBooking.findUnique({
+  const b = await (await getDb()).consultationBooking.findUnique({
     where: { id: bookingId },
     select: {
       id: true,
@@ -457,7 +456,7 @@ export async function adminSendExtraTimeLink(bookingId: string) {
     return { ok: false, error: 'Session must be running to bill extra time.' } as const
   }
   // Compute extra hours (each started hour, per current setting)
-  const settings = await db.consultationServiceSetting.findUnique({ where: { id: 'singleton' } })
+  const settings = await (await getDb()).consultationServiceSetting.findUnique({ where: { id: 'singleton' } })
   const extraHourFee = settings?.extraHourFee ?? CONSULTATION_HOURLY_AFTER
   const roundMode = settings?.extraTimeRounding ?? 'started'
   const extraMin = Math.max(0, b.elapsedMinutes - 120)
@@ -475,7 +474,7 @@ export async function adminSendExtraTimeLink(bookingId: string) {
     else if (b.discountPct) amount = Math.round(amount * (1 - b.discountPct / 100))
   }
   try {
-    await db.consultationBooking.update({
+    await (await getDb()).consultationBooking.update({
       where: { id: bookingId },
       data: { extraTimeBilledAt: new Date(), extraTimeAmount: amount },
     })
@@ -504,7 +503,7 @@ export async function adminSendExtraTimeLink(bookingId: string) {
 
 export async function adminFinishSession(bookingId: string) {
   const admin = await requireStaffWithPermission('service.enquiry.manage')
-  const b = await db.consultationBooking.findUnique({
+  const b = await (await getDb()).consultationBooking.findUnique({
     where: { id: bookingId },
     select: {
       id: true,
@@ -518,9 +517,9 @@ export async function adminFinishSession(bookingId: string) {
     return { ok: false, error: 'Session must be running to finish.' } as const
   }
   const [audits, photos, gaps] = await Promise.all([
-    db.auditItem.count({ where: { bookingId } }),
-    db.outfitPhoto.count({ where: { bookingId } }),
-    db.gapItem.count({ where: { bookingId } }),
+    (await getDb()).auditItem.count({ where: { bookingId } }),
+    (await getDb()).outfitPhoto.count({ where: { bookingId } }),
+    (await getDb()).gapItem.count({ where: { bookingId } }),
   ])
   if (audits === 0 || photos === 0 || gaps === 0) {
     return {
@@ -529,7 +528,7 @@ export async function adminFinishSession(bookingId: string) {
     } as const
   }
   try {
-    await db.consultationBooking.update({
+    await (await getDb()).consultationBooking.update({
       where: { id: bookingId },
       data: { status: 'COMPLETED' },
     })
@@ -560,7 +559,7 @@ export async function adminFinishSession(bookingId: string) {
 
 export async function adminSendSummary(bookingId: string) {
   const admin = await requireStaffWithPermission('service.enquiry.manage')
-  const b = await db.consultationBooking.findUnique({
+  const b = await (await getDb()).consultationBooking.findUnique({
     where: { id: bookingId },
     select: {
       id: true,
@@ -576,7 +575,7 @@ export async function adminSendSummary(bookingId: string) {
     return { ok: false, error: 'Summary can only be sent after the session is finished.' } as const
   }
   try {
-    await db.consultationBooking.update({
+    await (await getDb()).consultationBooking.update({
       where: { id: bookingId },
       data: { status: 'SUMMARY_SENT', summarySentAt: new Date() },
     })
@@ -588,7 +587,7 @@ export async function adminSendSummary(bookingId: string) {
   // later from the audit / outfit / gap tables; we just make sure a
   // summary row exists once the message has been sent.
   try {
-    await db.consultationSummary.upsert({
+    await (await getDb()).consultationSummary.upsert({
       where: { bookingId },
       create: { bookingId },
       update: {},
@@ -618,7 +617,7 @@ export async function adminSendSummary(bookingId: string) {
 
 export async function adminMarkPersonalShoppingBrief(bookingId: string) {
   const admin = await requireStaffWithPermission('service.enquiry.manage')
-  const b = await db.consultationBooking.findUnique({
+  const b = await (await getDb()).consultationBooking.findUnique({
     where: { id: bookingId },
     select: { id: true, bookingNumber: true, status: true },
   })
@@ -626,12 +625,12 @@ export async function adminMarkPersonalShoppingBrief(bookingId: string) {
   if (b.status !== 'COMPLETED' && b.status !== 'SUMMARY_SENT') {
     return { ok: false, error: 'Brief can only be created from a finished session.' } as const
   }
-  const gapCount = await db.gapItem.count({ where: { bookingId } })
+  const gapCount = await (await getDb()).gapItem.count({ where: { bookingId } })
   if (gapCount === 0) {
     return { ok: false, error: 'No gap items to create a brief from.' } as const
   }
   try {
-    await db.consultationBooking.update({
+    await (await getDb()).consultationBooking.update({
       where: { id: bookingId },
       data: { personalShoppingBriefAt: new Date() },
     })
@@ -670,7 +669,7 @@ export async function adminBookReturnVisit(input: z.infer<typeof returnVisitSche
   if (!parsed.success) {
     return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid input.' } as const
   }
-  const b = await db.consultationBooking.findUnique({
+  const b = await (await getDb()).consultationBooking.findUnique({
     where: { id: parsed.data.bookingId },
     select: { id: true, bookingNumber: true, status: true },
   })
@@ -716,7 +715,7 @@ export async function adminBlockSlot(slotDate: string, slotTime: string, reason?
   const [y, m, d] = slotDate.split('-').map(Number)
   const dt = new Date(Date.UTC(y, m - 1, d, 0, 0, 0))
   try {
-    await db.consultationBlockedSlot.upsert({
+    await (await getDb()).consultationBlockedSlot.upsert({
       where: { slotDate_slotTime: { slotDate: dt, slotTime } },
       create: { slotDate: dt, slotTime, reason: reason?.trim() || null },
       update: { reason: reason?.trim() || null },
@@ -736,7 +735,7 @@ export async function adminUnblockSlot(slotDate: string, slotTime: string) {
   const [y, m, d] = slotDate.split('-').map(Number)
   const dt = new Date(Date.UTC(y, m - 1, d, 0, 0, 0))
   try {
-    await db.consultationBlockedSlot.deleteMany({
+    await (await getDb()).consultationBlockedSlot.deleteMany({
       where: { slotDate: dt, slotTime },
     })
   } catch (e: any) {
@@ -763,7 +762,7 @@ export async function adminSaveAvailability(input: z.infer<typeof availabilitySc
     return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid availability.' } as const
   }
   try {
-    await db.consultationAvailability.upsert({
+    await (await getDb()).consultationAvailability.upsert({
       where: { id: 'singleton' },
       create: {
         id: 'singleton',
@@ -806,7 +805,7 @@ export async function adminSaveFees(input: z.infer<typeof feesSchema>) {
     return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid fees.' } as const
   }
   try {
-    await db.consultationServiceSetting.upsert({
+    await (await getDb()).consultationServiceSetting.upsert({
       where: { id: 'singleton' },
       create: {
         id: 'singleton',
@@ -852,7 +851,7 @@ export async function adminCreatePromoCode(input: z.infer<typeof promoCodeSchema
     return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid promo code.' } as const
   }
   // Validate value vs base fee
-  const settings = await db.consultationServiceSetting.findUnique({ where: { id: 'singleton' } })
+  const settings = await (await getDb()).consultationServiceSetting.findUnique({ where: { id: 'singleton' } })
   const baseFee = settings?.baseFee ?? CONSULTATION_PRICE
   if (parsed.data.type === 'pct' && (parsed.data.value < 1 || parsed.data.value > 100)) {
     return { ok: false, error: 'Percentage must be between 1 and 100.' } as const
@@ -872,12 +871,12 @@ export async function adminCreatePromoCode(input: z.infer<typeof promoCodeSchema
     }
   }
   // Check code doesn't already exist
-  const existing = await db.consultationPromoCode.findUnique({ where: { code: parsed.data.code } })
+  const existing = await (await getDb()).consultationPromoCode.findUnique({ where: { code: parsed.data.code } })
   if (existing) {
     return { ok: false, error: 'That code already exists.' } as const
   }
   try {
-    await db.consultationPromoCode.create({
+    await (await getDb()).consultationPromoCode.create({
       data: {
         code: parsed.data.code,
         type: parsed.data.type,
@@ -897,9 +896,9 @@ export async function adminCreatePromoCode(input: z.infer<typeof promoCodeSchema
 
 export async function adminTogglePromoCode(promoCodeId: string) {
   await requireStaffWithPermission('service.enquiry.manage')
-  const c = await db.consultationPromoCode.findUnique({ where: { id: promoCodeId } })
+  const c = await (await getDb()).consultationPromoCode.findUnique({ where: { id: promoCodeId } })
   if (!c) return { ok: false, error: 'Code not found.' } as const
-  await db.consultationPromoCode.update({
+  await (await getDb()).consultationPromoCode.update({
     where: { id: promoCodeId },
     data: { active: !c.active },
   })
@@ -910,7 +909,7 @@ export async function adminTogglePromoCode(promoCodeId: string) {
 export async function adminDeletePromoCode(promoCodeId: string) {
   await requireStaffWithPermission('service.enquiry.manage')
   try {
-    await db.consultationPromoCode.delete({ where: { id: promoCodeId } })
+    await (await getDb()).consultationPromoCode.delete({ where: { id: promoCodeId } })
   } catch (e: any) {
     return { ok: false, error: e?.message ?? 'Could not delete code.' } as const
   }
@@ -933,7 +932,7 @@ export async function adminCreateDiscountRule(input: z.infer<typeof discountRule
     return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid offer.' } as const
   }
   try {
-    await db.consultationDiscountRule.create({
+    await (await getDb()).consultationDiscountRule.create({
       data: {
         name: parsed.data.name.trim(),
         condition: parsed.data.condition.trim(),
@@ -950,9 +949,9 @@ export async function adminCreateDiscountRule(input: z.infer<typeof discountRule
 
 export async function adminToggleDiscountRule(ruleId: string) {
   await requireStaffWithPermission('service.enquiry.manage')
-  const r = await db.consultationDiscountRule.findUnique({ where: { id: ruleId } })
+  const r = await (await getDb()).consultationDiscountRule.findUnique({ where: { id: ruleId } })
   if (!r) return { ok: false, error: 'Offer not found.' } as const
-  await db.consultationDiscountRule.update({
+  await (await getDb()).consultationDiscountRule.update({
     where: { id: ruleId },
     data: { active: !r.active },
   })
@@ -988,7 +987,7 @@ export async function adminApplyDiscountToBooking(input: z.infer<typeof applyDis
   }
   const d = parsed.data
 
-  const b = await db.consultationBooking.findUnique({
+  const b = await (await getDb()).consultationBooking.findUnique({
     where: { id: d.bookingId },
     select: {
       id: true,
@@ -1056,7 +1055,7 @@ export async function adminApplyDiscountToBooking(input: z.infer<typeof applyDis
   const discountAmount = listPrice - newPrice
 
   try {
-    await db.consultationBooking.update({
+    await (await getDb()).consultationBooking.update({
       where: { id: b.id },
       data: {
         listPrice, // make sure it's set if missing
@@ -1075,7 +1074,7 @@ export async function adminApplyDiscountToBooking(input: z.infer<typeof applyDis
   // Keep the BookingPrice snapshot row in sync. We upsert because the
   // booking may have been created before this table existed.
   try {
-    await db.bookingPrice.upsert({
+    await (await getDb()).bookingPrice.upsert({
       where: { bookingId: b.id },
       create: {
         bookingId: b.id,
@@ -1144,14 +1143,14 @@ export async function adminApplyDiscountToBooking(input: z.infer<typeof applyDis
 
 export async function adminMarkComplete(bookingId: string) {
   const admin = await requireStaffWithPermission('service.enquiry.manage')
-  const b = await db.consultationBooking.findUnique({
+  const b = await (await getDb()).consultationBooking.findUnique({
     where: { id: bookingId },
     select: { id: true, bookingNumber: true, status: true },
   })
   if (!b) return { ok: false, error: 'Booking not found.' } as const
   const fromStatus = b.status
   try {
-    await db.consultationBooking.update({
+    await (await getDb()).consultationBooking.update({
       where: { id: bookingId },
       data: { status: 'SUMMARY_SENT', summarySentAt: new Date() },
     })

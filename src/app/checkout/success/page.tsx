@@ -1,5 +1,4 @@
 import Link from 'next/link'
-import { db } from '@/lib/db'
 import { formatNGN, whatsappLink } from '@/lib/format'
 
 export const dynamic = 'force-dynamic'
@@ -13,8 +12,8 @@ export default async function SuccessPage({ searchParams }: { searchParams: Sear
 
   // Fetch order + settings (for bank transfer details and WhatsApp number)
   const [order, settings] = await Promise.all([
-    orderNumber ? db.order.findUnique({ where: { orderNumber }, include: { items: true } }) : null,
-    db.adminSettings.findUnique({ where: { id: 'singleton' } }),
+    orderNumber ? (await getDb()).order.findUnique({ where: { orderNumber }, include: { items: true } }) : null,
+    (await getDb()).adminSettings.findUnique({ where: { id: 'singleton' } }),
   ])
 
   const whatsappNumber = settings?.whatsappNumber || '2348000000000'

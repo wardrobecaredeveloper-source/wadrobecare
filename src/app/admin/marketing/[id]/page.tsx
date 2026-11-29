@@ -22,7 +22,7 @@ export default async function EditCampaignPage({
   const { id } = await params
 
   const [campaign, products] = await Promise.all([
-    db.campaign.findUnique({
+    (await getDb()).campaign.findUnique({
       where: { id },
       select: {
         id: true, name: true, description: true, type: true, active: true,
@@ -31,7 +31,7 @@ export default async function EditCampaignPage({
         products: { select: { productId: true } },
       },
     }),
-    db.product.findMany({
+    (await getDb()).product.findMany({
       where: { status: 'ACTIVE' },
       orderBy: { name: 'asc' },
       select: { id: true, name: true },

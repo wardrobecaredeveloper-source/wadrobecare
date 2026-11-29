@@ -21,7 +21,7 @@ export default async function EditBannerPage({
   const perms = await getMyPermissionCodes()
   const { id } = await params
 
-  const banner = await db.promotionalBanner.findUnique({
+  const banner = await (await getDb()).promotionalBanner.findUnique({
     where: { id },
     select: {
       id: true, title: true, subtitle: true, image: true,

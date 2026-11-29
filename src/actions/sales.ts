@@ -12,7 +12,6 @@
  */
 
 import { revalidatePath } from 'next/cache'
-import { db } from '@/lib/db'
 import { getCurrentStaffUser } from '@/lib/session'
 import { redirect } from 'next/navigation'
 import { invalidateSaleCache, effectiveStatus } from '@/lib/pricing'
@@ -21,7 +20,7 @@ import { invalidateSaleCache, effectiveStatus } from '@/lib/pricing'
 
 async function logSaleEvent(saleId: string, text: string, actorId?: string) {
   try {
-    await db.saleEvent.create({
+    await (await getDb()).saleEvent.create({
       data: { saleId, text, actorId },
     })
   } catch (e: any) {
@@ -45,7 +44,7 @@ export async function createSaleAction(input: {
 
   if (!input.name.trim()) return { ok: false, error: 'Campaign name is required.' }
 
-  const sale = await db.sale.create({
+  const sale = await (await getDb()).sale.create({
     data: {
       name: input.name,
       kind: input.kind,
@@ -86,7 +85,7 @@ export async function saveSaleDraftAction(input: {
   const user = await getCurrentStaffUser()
   if (!user) redirect('/admin/login')
 
-  const existing = await db.sale.findUnique({ where: { id: input.saleId } })
+  const existing = await (await getDb()).sale.findUnique({ where: { id: input.saleId } })
   if (!existing) return { ok: false, error: 'Campaign not found.' }
   if (existing.status !== 'DRAFT' && existing.status !== 'PENDING') {
     return { ok: false, error: 'Only draft or pending campaigns can be edited.' }
@@ -97,7 +96,7 @@ export async function saveSaleDraftAction(input: {
     return { ok: false, error: 'Another user has saved a newer version. Please reload.' }
   }
 
-  await db.sale.update({
+  await (await getDb()).sale.update({
     where: { id: input.saleId },
     data: {
       name: input.name,
@@ -139,7 +138,7 @@ export async function saveSaleItemsAction(input: {
   const user = await getCurrentStaffUser()
   if (!user) redirect('/admin/login')
 
-  const sale = await db.sale.findUnique({ where: { id: input.saleId } })
+  const sale = await (await getDb()).sale.findUnique({ where: { id: input.saleId } })
   if (!sale) return { ok: false, error: 'Campaign not found.' }
   if (sale.status !== 'DRAFT' && sale.status !== 'PENDING') {
     return { ok: false, error: 'Products can only be added to draft or pending campaigns.' }
@@ -147,13 +146,13 @@ export async function saveSaleItemsAction(input: {
 
   // Delete existing items not in the new list
   const productIds = input.items.map((i) => i.productId)
-  await db.saleItem.deleteMany({
+  await (await getDb()).saleItem.deleteMany({
     where: { saleId: input.saleId, productId: { notIn: productIds } },
   })
 
   // Upsert each item
   for (const item of input.items) {
-    await db.saleItem.upsert({
+    await (await getDb()).saleItem.upsert({
       where: {
         saleId_productId: { saleId: input.saleId, productId: item.productId },
       },
@@ -188,13 +187,13 @@ export async function submitSaleAction(saleId: string): Promise<{ ok: true } | {
   const user = await getCurrentStaffUser()
   if (!user) redirect('/admin/login')
 
-  const sale = await db.sale.findUnique({ where: { id: saleId }, include: { items: true } })
+  const sale = await (await getDb()).sale.findUnique({ where: { id: saleId }, include: { items: true } })
   if (!sale) return { ok: false, error: 'Campaign not found.' }
   if (sale.status !== 'DRAFT') return { ok: false, error: 'Only draft campaigns can be submitted.' }
   if (sale.items.length === 0) return { ok: false, error: 'At least one product is required.' }
   if (!sale.headline) return { ok: false, error: 'Homepage headline is required.' }
 
-  await db.sale.update({ where: { id: saleId }, data: { status: 'PENDING' } })
+  await (await getDb()).sale.update({ where: { id: saleId }, data: { status: 'PENDING' } })
   await logSaleEvent(saleId, `Submitted for approval by ${user.name || user.email}`, user.id)
   revalidatePath('/admin/sales')
   return { ok: true }
@@ -207,7 +206,7 @@ export async function approveSaleAction(saleId: string): Promise<{ ok: true } | 
   if (!user) redirect('/admin/login')
   if (user.role !== 'ADMIN') return { ok: false, error: 'Only the owner can approve campaigns.' }
 
-  const sale = await db.sale.findUnique({ where: { id: saleId }, include: { items: true } })
+  const sale = await (await getDb()).sale.findUnique({ where: { id: saleId }, include: { items: true } })
   if (!sale) return { ok: false, error: 'Campaign not found.' }
   if (sale.status !== 'PENDING') return { ok: false, error: 'Only pending campaigns can be approved.' }
 
@@ -215,7 +214,7 @@ export async function approveSaleAction(saleId: string): Promise<{ ok: true } | 
   const isLive = sale.startsAt <= now
   const newStatus = isLive ? 'LIVE' : 'SCHEDULED'
 
-  await db.sale.update({ where: { id: saleId }, data: { status: newStatus } })
+  await (await getDb()).sale.update({ where: { id: saleId }, data: { status: newStatus } })
   await logSaleEvent(saleId, `Approved by ${user.name || user.email} → ${newStatus}`, user.id)
   invalidateSaleCache()
   revalidatePath('/admin/sales')
@@ -232,7 +231,7 @@ export async function sendBackSaleAction(saleId: string, note: string): Promise<
 
   if (!note.trim()) return { ok: false, error: 'A note explaining why is required.' }
 
-  await db.sale.update({ where: { id: saleId }, data: { status: 'DRAFT', sentBackNote: note } })
+  await (await getDb()).sale.update({ where: { id: saleId }, data: { status: 'DRAFT', sentBackNote: note } })
   await logSaleEvent(saleId, `Sent back by ${user.name || user.email}: ${note}`, user.id)
   revalidatePath('/admin/sales')
   return { ok: true }
@@ -245,10 +244,10 @@ export async function endSaleAction(saleId: string): Promise<{ ok: true } | { ok
   if (!user) redirect('/admin/login')
   if (user.role !== 'ADMIN') return { ok: false, error: 'Only the owner can end campaigns.' }
 
-  const sale = await db.sale.findUnique({ where: { id: saleId } })
+  const sale = await (await getDb()).sale.findUnique({ where: { id: saleId } })
   if (!sale) return { ok: false, error: 'Campaign not found.' }
 
-  await db.sale.update({ where: { id: saleId }, data: { status: 'ENDED', endedAt: new Date() } })
+  await (await getDb()).sale.update({ where: { id: saleId }, data: { status: 'ENDED', endedAt: new Date() } })
   await logSaleEvent(saleId, `Ended manually by ${user.name || user.email}`, user.id)
   invalidateSaleCache()
   revalidatePath('/admin/sales')
@@ -263,7 +262,7 @@ export async function extendSaleAction(saleId: string, newEndsAt: string): Promi
   if (!user) redirect('/admin/login')
   if (user.role !== 'ADMIN') return { ok: false, error: 'Only the owner can extend campaigns.' }
 
-  const sale = await db.sale.findUnique({ where: { id: saleId } })
+  const sale = await (await getDb()).sale.findUnique({ where: { id: saleId } })
   if (!sale) return { ok: false, error: 'Campaign not found.' }
   if (sale.status !== 'LIVE') return { ok: false, error: 'Only live campaigns can be extended.' }
   if (!sale.endsAt) return { ok: false, error: 'Clearance campaigns have no end date to extend.' }
@@ -271,7 +270,7 @@ export async function extendSaleAction(saleId: string, newEndsAt: string): Promi
   const newEnd = new Date(newEndsAt)
   if (newEnd <= sale.endsAt) return { ok: false, error: 'New end date must be later than current.' }
 
-  await db.sale.update({ where: { id: saleId }, data: { endsAt: newEnd } })
+  await (await getDb()).sale.update({ where: { id: saleId }, data: { endsAt: newEnd } })
   await logSaleEvent(saleId, `Extended to ${newEnd.toISOString()} by ${user.name || user.email}`, user.id)
   invalidateSaleCache()
   revalidatePath('/admin/sales')
@@ -285,10 +284,10 @@ export async function removeSaleItemAction(saleId: string, productId: string): P
   if (!user) redirect('/admin/login')
   if (user.role !== 'ADMIN') return { ok: false, error: 'Only the owner can remove products from live campaigns.' }
 
-  const count = await db.saleItem.count({ where: { saleId } })
+  const count = await (await getDb()).saleItem.count({ where: { saleId } })
   if (count <= 1) return { ok: false, error: 'Cannot remove the last product. End the campaign instead.' }
 
-  await db.saleItem.delete({ where: { saleId_productId: { saleId, productId } } })
+  await (await getDb()).saleItem.delete({ where: { saleId_productId: { saleId, productId } } })
   await logSaleEvent(saleId, `Product removed by ${user.name || user.email}`, user.id)
   invalidateSaleCache()
   revalidatePath('/admin/sales')
@@ -302,11 +301,11 @@ export async function deleteSaleAction(saleId: string): Promise<{ ok: true } | {
   const user = await getCurrentStaffUser()
   if (!user) redirect('/admin/login')
 
-  const sale = await db.sale.findUnique({ where: { id: saleId } })
+  const sale = await (await getDb()).sale.findUnique({ where: { id: saleId } })
   if (!sale) return { ok: false, error: 'Campaign not found.' }
   if (sale.status !== 'DRAFT') return { ok: false, error: 'Only draft campaigns can be deleted.' }
 
-  await db.sale.delete({ where: { id: saleId } })
+  await (await getDb()).sale.delete({ where: { id: saleId } })
   revalidatePath('/admin/sales')
   return { ok: true }
 }
@@ -314,9 +313,9 @@ export async function deleteSaleAction(saleId: string): Promise<{ ok: true } | {
 // ─── Get deal settings ────────────────────────────────────────────────────────
 
 export async function getDealSettings() {
-  const existing = await db.dealSettings.findFirst()
+  const existing = await (await getDb()).dealSettings.findFirst()
   if (existing) return existing
-  return db.dealSettings.create({ data: {} })
+  return (await getDb()).dealSettings.create({ data: {} })
 }
 
 // ─── Update deal settings (owner only) ──────────────────────────────────────────
@@ -335,11 +334,11 @@ export async function updateDealSettingsAction(input: {
   if (!user) redirect('/admin/login')
   if (user.role !== 'ADMIN') return { ok: false, error: 'Only the owner can edit deal settings.' }
 
-  const existing = await db.dealSettings.findFirst()
+  const existing = await (await getDb()).dealSettings.findFirst()
   if (existing) {
-    await db.dealSettings.update({ where: { id: existing.id }, data: input })
+    await (await getDb()).dealSettings.update({ where: { id: existing.id }, data: input })
   } else {
-    await db.dealSettings.create({ data: input })
+    await (await getDb()).dealSettings.create({ data: input })
   }
 
   invalidateSaleCache()
@@ -350,7 +349,7 @@ export async function updateDealSettingsAction(input: {
 // ─── Seed default deal reasons ─────────────────────────────────────────────────
 
 export async function seedDealReasons() {
-  const count = await db.dealReason.count()
+  const count = await (await getDb()).dealReason.count()
   if (count > 0) return
 
   const reasons = [
@@ -362,6 +361,6 @@ export async function seedDealReasons() {
   ]
 
   for (const r of reasons) {
-    await db.dealReason.create({ data: r })
+    await (await getDb()).dealReason.create({ data: r })
   }
 }

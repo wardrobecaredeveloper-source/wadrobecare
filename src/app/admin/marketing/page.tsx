@@ -36,7 +36,7 @@ export default async function AdminCampaignsPage() {
   const admin = await requireAdmin()
   const perms = await getMyPermissionCodes()
 
-  const campaigns = await db.campaign.findMany({
+  const campaigns = await (await getDb()).campaign.findMany({
     orderBy: { startsAt: 'desc' },
     take: 200,
   })

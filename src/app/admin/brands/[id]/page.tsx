@@ -21,7 +21,7 @@ export default async function EditBrandPage({
   const perms = await getMyPermissionCodes()
   const { id } = await params
 
-  const brand = await db.brand.findUnique({
+  const brand = await (await getDb()).brand.findUnique({
     where: { id },
     select: {
       id: true, name: true, slug: true, description: true,

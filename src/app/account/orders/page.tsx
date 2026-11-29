@@ -5,7 +5,6 @@ import { Footer } from '@/components/layout/footer'
 import { AccountShell } from '@/components/account/account-shell'
 import { OrderStatusBadge } from '@/components/account/order-status-badge'
 import { requireUser } from '@/lib/session'
-import { db } from '@/lib/db'
 import { formatNGN, formatDate } from '@/lib/format'
 import { Button } from '@/components/ui/button'
 import { Package, ArrowRight, ExternalLink } from 'lucide-react'
@@ -19,7 +18,7 @@ export const metadata: Metadata = {
 export default async function OrdersPage() {
   const user = await requireUser()
 
-  const orders = await db.order.findMany({
+  const orders = await (await getDb()).order.findMany({
     where: { userId: user.id },
     orderBy: { createdAt: 'desc' },
     include: { items: true },

@@ -6,7 +6,6 @@
  */
 
 import { NextResponse } from 'next/server'
-import { db } from '@/lib/db'
 import { batchCurrentPrices } from '@/lib/pricing'
 import { PRODUCT_SELECT_BASE, CATEGORY_SELECT_BASE } from '@/lib/queries'
 
@@ -16,7 +15,7 @@ export const dynamic = 'force-dynamic'
 export async function GET() {
   const now = new Date()
 
-  const sales = await db.sale.findMany({
+  const sales = await (await getDb()).sale.findMany({
     where: {
       status: { in: ['LIVE', 'SCHEDULED'] },
       startsAt: { lte: now },
@@ -32,7 +31,7 @@ export async function GET() {
 
   if (productIds.size === 0) return NextResponse.json({ products: [], sales: [] })
 
-  const products = await db.product.findMany({
+  const products = await (await getDb()).product.findMany({
     where: { id: { in: [...productIds] }, published: true, status: 'ACTIVE' },
     select: {
       ...PRODUCT_SELECT_BASE,

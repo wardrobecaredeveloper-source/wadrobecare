@@ -54,7 +54,7 @@ export default async function AdminOrdersPage({
   const notifs = myNotifications.map((n) => ({ ...n, createdAt: n.createdAt.toISOString() }))
   const activeStatus = (status ?? 'ALL').toUpperCase()
 
-  const orders = await db.order.findMany({
+  const orders = await (await getDb()).order.findMany({
     where: activeStatus !== 'ALL' ? { status: activeStatus as any } : undefined,
     orderBy: { createdAt: 'desc' },
     include: {
@@ -78,7 +78,7 @@ export default async function AdminOrdersPage({
     : null
 
   // Status counts for tab badges
-  const statusCounts = await db.order.groupBy({
+  const statusCounts = await (await getDb()).order.groupBy({
     by: ['status'],
     _count: true,
   })

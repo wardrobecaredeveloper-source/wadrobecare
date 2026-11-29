@@ -4,7 +4,6 @@ import { Footer } from '@/components/layout/footer'
 import { AccountShell } from '@/components/account/account-shell'
 import { ProfileForm } from '@/components/account/profile-form'
 import { requireUser } from '@/lib/session'
-import { db } from '@/lib/db'
 
 export const dynamic = 'force-dynamic'
 export const metadata: Metadata = {
@@ -15,7 +14,7 @@ export const metadata: Metadata = {
 export default async function ProfilePage() {
   const user = await requireUser()
 
-  const dbUser = await db.user.findUnique({
+  const dbUser = await (await getDb()).user.findUnique({
     where: { id: user.id },
     select: {
       name: true,

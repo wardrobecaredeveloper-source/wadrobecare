@@ -21,7 +21,7 @@ export default async function EditCouponPage({
   const perms = await getMyPermissionCodes()
   const { id } = await params
 
-  const coupon = await db.coupon.findUnique({
+  const coupon = await (await getDb()).coupon.findUnique({
     where: { id },
     select: {
       id: true, code: true, description: true, type: true, value: true,

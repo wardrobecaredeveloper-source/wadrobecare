@@ -27,7 +27,7 @@ export default async function AdminConsultationRequestsPage({
   const selectedId = typeof sp.selected === 'string' ? sp.selected : null
 
   // Load all active bookings (exclude HELD — those are pending/expired holds).
-  const bookings = await db.consultationBooking.findMany({
+  const bookings = await (await getDb()).consultationBooking.findMany({
     where: { status: { not: 'HELD' } },
     orderBy: { createdAt: 'desc' },
     take: 200,
@@ -65,7 +65,7 @@ export default async function AdminConsultationRequestsPage({
   })
 
   // Stylist options — staff users only (any role except CUSTOMER).
-  const stylists = await db.user.findMany({
+  const stylists = await (await getDb()).user.findMany({
     where: { role: { not: 'CUSTOMER' }, active: true },
     select: { id: true, name: true, email: true, role: true },
     orderBy: { name: 'asc' },

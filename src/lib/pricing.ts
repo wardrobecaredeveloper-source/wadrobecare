@@ -15,7 +15,6 @@
  * When a campaign ends, the original price automatically becomes effective.
  */
 
-import { db } from '@/lib/db'
 import { inForce, effectiveStatus, findConflicts } from '@/lib/deals/status'
 import { salePrice, itemPct, discountPercent } from '@/lib/deals/pricing'
 import { saleFor, currentPrice as dealCurrentPrice, repriceLine } from '@/lib/deals/reprice'
@@ -87,7 +86,7 @@ async function getActiveSales(): Promise<CachedSale[]> {
 
   const now = new Date()
   try {
-    const sales = await db.sale.findMany({
+    const sales = await (await getDb()).sale.findMany({
       where: {
         status: { in: ['SCHEDULED', 'LIVE'] },
         startsAt: { lte: now },
@@ -315,7 +314,7 @@ export async function isProductInActiveOrScheduledSale(productId: string, exclud
 
   // Also check scheduled (not yet live) sales
   try {
-    const scheduled = await db.sale.findMany({
+    const scheduled = await (await getDb()).sale.findMany({
       where: {
         status: 'SCHEDULED',
         startsAt: { gt: new Date() },
@@ -324,7 +323,7 @@ export async function isProductInActiveOrScheduledSale(productId: string, exclud
     })
     if (scheduled.length === 0) return false
     const saleIds = scheduled.map((s) => s.id)
-    const count = await db.saleItem.count({
+    const count = await (await getDb()).saleItem.count({
       where: { productId, saleId: { in: saleIds, not: excludeSaleId } },
     })
     return count > 0

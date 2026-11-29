@@ -34,7 +34,7 @@ export default async function AdminConsultationCalendarPage({
   const days = weekChips(monday)
 
   // Stylists (staff users, excluding customer)
-  const stylists = await db.user.findMany({
+  const stylists = await (await getDb()).user.findMany({
     where: { role: { not: 'CUSTOMER' }, active: true },
     select: { id: true, name: true, email: true, role: true },
     orderBy: { name: 'asc' },
@@ -43,7 +43,7 @@ export default async function AdminConsultationCalendarPage({
   // Load all bookings for this week (Mon–Sat, all times)
   const startDate = new Date(days[0].key + 'T00:00:00Z')
   const endDate = new Date(days[5].key + 'T23:59:59Z')
-  const bookings = await db.consultationBooking.findMany({
+  const bookings = await (await getDb()).consultationBooking.findMany({
     where: {
       slotDate: { gte: startDate, lte: endDate },
       status: { in: ['PAID', 'CONFIRMED', 'NEEDS_NEW_DATE', 'IN_SESSION', 'COMPLETED', 'SUMMARY_SENT'] },
@@ -63,13 +63,13 @@ export default async function AdminConsultationCalendarPage({
   })
 
   // Blocked slots for this week
-  const blocked = await db.consultationBlockedSlot.findMany({
+  const blocked = await (await getDb()).consultationBlockedSlot.findMany({
     where: { slotDate: { gte: startDate, lte: endDate } },
     select: { slotDate: true, slotTime: true, reason: true },
   })
 
   // Availability rules (singleton)
-  const availability = await db.consultationAvailability.findUnique({ where: { id: 'singleton' } })
+  const availability = await (await getDb()).consultationAvailability.findUnique({ where: { id: 'singleton' } })
 
   return (
     <AdminLayout

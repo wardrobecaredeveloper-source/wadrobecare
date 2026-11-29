@@ -1,6 +1,5 @@
 'use server'
 
-import { db } from '@/lib/db'
 import { revalidatePath } from 'next/cache'
 import { requireStaffWithPermission } from '@/lib/permissions'
 import { auditLog } from '@/lib/audit'
@@ -21,7 +20,7 @@ import { auditLog } from '@/lib/audit'
 export async function adminCreateOrderNote(orderId: string, body: string, pinned: boolean = false) {
   const user = await requireStaffWithPermission('order.update_status')
   try {
-    const note = await db.orderNote.create({
+    const note = await (await getDb()).orderNote.create({
       data: {
         orderId,
         authorId: user.id,
@@ -30,7 +29,7 @@ export async function adminCreateOrderNote(orderId: string, body: string, pinned
       },
     })
 
-    const order = await db.order.findUnique({
+    const order = await (await getDb()).order.findUnique({
       where: { id: orderId },
       select: { orderNumber: true },
     })
@@ -60,9 +59,9 @@ export async function adminCreateOrderNote(orderId: string, body: string, pinned
 export async function adminDeleteOrderNote(id: string) {
   await requireStaffWithPermission('order.update_status')
   try {
-    const note = await db.orderNote.findUnique({ where: { id } })
+    const note = await (await getDb()).orderNote.findUnique({ where: { id } })
     if (!note) return { ok: false, error: 'Note not found' }
-    await db.orderNote.delete({ where: { id } })
+    await (await getDb()).orderNote.delete({ where: { id } })
 
     await auditLog({
       actorId: note.authorId,

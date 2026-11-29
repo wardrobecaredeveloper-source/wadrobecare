@@ -21,7 +21,7 @@ export default async function AdminPSRequestsPage({ searchParams }: { searchPara
   const statusFilter = typeof sp.status === 'string' ? sp.status : 'all'
   const selectedId = typeof sp.selected === 'string' ? sp.selected : null
 
-  const requests = await db.personalShoppingRequest.findMany({
+  const requests = await (await getDb()).personalShoppingRequest.findMany({
     where: { status: { not: 'CANCELLED' } },
     orderBy: { createdAt: 'desc' },
     take: 200,
@@ -30,8 +30,8 @@ export default async function AdminPSRequestsPage({ searchParams }: { searchPara
   // Fetch items and events separately (sqlite doesn't support Prisma relations)
   const requestIds = requests.map((r) => r.id)
   const [allItems, allEvents] = await Promise.all([
-    db.pSItem.findMany({ where: { requestId: { in: requestIds } }, orderBy: { createdAt: 'asc' } }),
-    db.pSEvent.findMany({ where: { requestId: { in: requestIds } }, orderBy: { createdAt: 'desc' }, take: 200 }),
+    (await getDb()).pSItem.findMany({ where: { requestId: { in: requestIds } }, orderBy: { createdAt: 'asc' } }),
+    (await getDb()).pSEvent.findMany({ where: { requestId: { in: requestIds } }, orderBy: { createdAt: 'desc' }, take: 200 }),
   ])
   const itemsByRequest = new Map(allItems.map((i) => [i.requestId, [] as typeof allItems]))
   allItems.forEach((i) => itemsByRequest.get(i.requestId)?.push(i))
@@ -41,7 +41,7 @@ export default async function AdminPSRequestsPage({ searchParams }: { searchPara
     if ((eventsByRequest.get(e.requestId)?.length ?? 0) < 10) eventsByRequest.get(e.requestId)?.push(e)
   })
 
-  const stylists = await db.user.findMany({
+  const stylists = await (await getDb()).user.findMany({
     where: { role: { not: 'CUSTOMER' }, active: true },
     select: { id: true, name: true, email: true, role: true },
     orderBy: { name: 'asc' },

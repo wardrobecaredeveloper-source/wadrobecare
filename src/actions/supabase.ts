@@ -2,7 +2,6 @@
 
 import { revalidatePath } from 'next/cache'
 import { getSession } from '@/lib/session'
-import { db } from '@/lib/db'
 import { writeFile, mkdir } from 'fs/promises'
 import { existsSync } from 'fs'
 import path from 'path'
@@ -132,12 +131,12 @@ export async function adminRestoreProduct(productId: string): Promise<{ ok: bool
     return { ok: false, error: 'Unauthorized' }
   }
   try {
-    const product = await db.product.findUnique({ where: { id: productId }, select: { name: true, status: true } })
+    const product = await (await getDb()).product.findUnique({ where: { id: productId }, select: { name: true, status: true } })
     if (!product) return { ok: false, error: 'Product not found' }
     if (product.status !== 'ARCHIVED') {
       return { ok: false, error: `Product is not in Trash (current status: ${product.status})` }
     }
-    await db.product.update({
+    await (await getDb()).product.update({
       where: { id: productId },
       data: { status: 'ACTIVE' },
     })

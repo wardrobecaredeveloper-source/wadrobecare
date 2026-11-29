@@ -21,7 +21,6 @@
  * trail couldn't be written.
  */
 
-import { db } from '@/lib/db'
 import { requireStaffWithPermission } from '@/lib/permissions'
 import { auditLog } from '@/lib/audit'
 import { z } from 'zod'
@@ -44,7 +43,7 @@ async function writePSEvent(
   note?: string | null,
 ) {
   try {
-    await db.pSEvent.create({
+    await (await getDb()).pSEvent.create({
       data: {
         requestId,
         actorId: actorId ?? null,
@@ -75,19 +74,19 @@ async function computeFittingTotal(requestId: string): Promise<{
   extraBlocks: number
   elapsed: number
 }> {
-  const items = await db.pSItem.findMany({
+  const items = await (await getDb()).pSItem.findMany({
     where: { requestId, decision: 'KEEP' },
     select: { price: true },
   })
   const subtotal = items.reduce((s, i) => s + i.price, 0)
 
-  const req = await db.personalShoppingRequest.findUnique({
+  const req = await (await getDb()).personalShoppingRequest.findUnique({
     where: { id: requestId },
     select: { fittingElapsedMinutes: true },
   })
   const elapsed = req?.fittingElapsedMinutes ?? 0
 
-  const settings = await db.pSServiceSetting.findUnique({ where: { id: 'singleton' } })
+  const settings = await (await getDb()).pSServiceSetting.findUnique({ where: { id: 'singleton' } })
   const includedMinutes = settings?.includedMinutes ?? 60
   const extraBlockMinutes = settings?.extraBlockMinutes ?? 30
   const extraBlockFee = settings?.extraBlockFee ?? 5000
@@ -112,7 +111,7 @@ export async function adminAssignPSStylist(requestId: string, stylistId: string 
   // Validate stylist — must be a non-customer user
   let stylist: { id: string; name: string | null; email: string } | null = null
   if (stylistId) {
-    stylist = await db.user.findUnique({
+    stylist = await (await getDb()).user.findUnique({
       where: { id: stylistId },
       select: { id: true, name: true, email: true, role: true },
     })
@@ -124,14 +123,14 @@ export async function adminAssignPSStylist(requestId: string, stylistId: string 
     }
   }
 
-  const req = await db.personalShoppingRequest.findUnique({
+  const req = await (await getDb()).personalShoppingRequest.findUnique({
     where: { id: requestId },
     select: { id: true, ref: true, status: true },
   })
   if (!req) return { ok: false, error: 'Request not found.' } as const
 
   try {
-    await db.personalShoppingRequest.update({
+    await (await getDb()).personalShoppingRequest.update({
       where: { id: requestId },
       data: { stylistId },
     })
@@ -166,7 +165,7 @@ export async function adminAcceptPSRequest(requestId: string) {
   const admin = await requireStaffWithPermission('service.enquiry.manage')
   if (!requestId) return { ok: false, error: 'Request ID required.' } as const
 
-  const req = await db.personalShoppingRequest.findUnique({
+  const req = await (await getDb()).personalShoppingRequest.findUnique({
     where: { id: requestId },
     select: { id: true, ref: true, status: true },
   })
@@ -176,7 +175,7 @@ export async function adminAcceptPSRequest(requestId: string) {
   }
 
   try {
-    await db.personalShoppingRequest.update({
+    await (await getDb()).personalShoppingRequest.update({
       where: { id: requestId },
       data: { status: 'SOURCING' },
     })
@@ -232,7 +231,7 @@ export async function adminAddPSItem(
     return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid item.' } as const
   }
 
-  const req = await db.personalShoppingRequest.findUnique({
+  const req = await (await getDb()).personalShoppingRequest.findUnique({
     where: { id: requestId },
     select: { id: true, ref: true, status: true },
   })
@@ -247,7 +246,7 @@ export async function adminAddPSItem(
   }
 
   try {
-    const created = await db.pSItem.create({
+    const created = await (await getDb()).pSItem.create({
       data: {
         requestId,
         name: parsed.data.name.trim(),
@@ -276,14 +275,14 @@ export async function adminRemovePSItem(itemId: string) {
   await requireStaffWithPermission('service.enquiry.manage')
   if (!itemId) return { ok: false, error: 'Item ID required.' } as const
 
-  const item = await db.pSItem.findUnique({
+  const item = await (await getDb()).pSItem.findUnique({
     where: { id: itemId },
     select: { id: true, requestId: true, name: true },
   })
   if (!item) return { ok: false, error: 'Item not found.' } as const
 
   try {
-    await db.pSItem.delete({ where: { id: itemId } })
+    await (await getDb()).pSItem.delete({ where: { id: itemId } })
   } catch (e: any) {
     return { ok: false, error: e?.message ?? 'Could not remove item.' } as const
   }
@@ -302,7 +301,7 @@ export async function adminSendShortlist(requestId: string) {
   const admin = await requireStaffWithPermission('service.enquiry.manage')
   if (!requestId) return { ok: false, error: 'Request ID required.' } as const
 
-  const req = await db.personalShoppingRequest.findUnique({
+  const req = await (await getDb()).personalShoppingRequest.findUnique({
     where: { id: requestId },
     select: { id: true, ref: true, status: true, reviewMethod: true },
   })
@@ -314,7 +313,7 @@ export async function adminSendShortlist(requestId: string) {
     } as const
   }
 
-  const items = await db.pSItem.findMany({
+  const items = await (await getDb()).pSItem.findMany({
     where: { requestId },
     select: { id: true, price: true },
   })
@@ -332,7 +331,7 @@ export async function adminSendShortlist(requestId: string) {
   }
 
   try {
-    await db.personalShoppingRequest.update({
+    await (await getDb()).personalShoppingRequest.update({
       where: { id: requestId },
       data: { status: 'SENT' },
     })
@@ -386,14 +385,14 @@ export async function adminRecordItemDecision(
     return { ok: false, error: 'Invalid decision.' } as const
   }
 
-  const item = await db.pSItem.findUnique({
+  const item = await (await getDb()).pSItem.findUnique({
     where: { id: itemId },
     select: { id: true, requestId: true, name: true, decision: true },
   })
   if (!item) return { ok: false, error: 'Item not found.' } as const
 
   try {
-    await db.pSItem.update({
+    await (await getDb()).pSItem.update({
       where: { id: itemId },
       data: {
         decision: parsed.data,
@@ -423,7 +422,7 @@ export async function adminApproveChoices(requestId: string) {
   const admin = await requireStaffWithPermission('service.enquiry.manage')
   if (!requestId) return { ok: false, error: 'Request ID required.' } as const
 
-  const req = await db.personalShoppingRequest.findUnique({
+  const req = await (await getDb()).personalShoppingRequest.findUnique({
     where: { id: requestId },
     select: { id: true, ref: true, status: true },
   })
@@ -435,12 +434,12 @@ export async function adminApproveChoices(requestId: string) {
     } as const
   }
 
-  const keptCount = await db.pSItem.count({
+  const keptCount = await (await getDb()).pSItem.count({
     where: { requestId, decision: 'KEEP' },
   })
 
   try {
-    await db.personalShoppingRequest.update({
+    await (await getDb()).personalShoppingRequest.update({
       where: { id: requestId },
       data: { status: 'APPROVED' },
     })
@@ -479,14 +478,14 @@ export async function adminQuoteDeliveryFee(requestId: string, fee: number) {
     return { ok: false, error: 'Fee must be a non-negative number.' } as const
   }
 
-  const req = await db.personalShoppingRequest.findUnique({
+  const req = await (await getDb()).personalShoppingRequest.findUnique({
     where: { id: requestId },
     select: { id: true, ref: true, status: true },
   })
   if (!req) return { ok: false, error: 'Request not found.' } as const
 
   try {
-    await db.personalShoppingRequest.update({
+    await (await getDb()).personalShoppingRequest.update({
       where: { id: requestId },
       data: { deliveryFeeQuoted: Math.round(fee) },
     })
@@ -518,7 +517,7 @@ export async function adminSendPaymentLink(requestId: string) {
   const admin = await requireStaffWithPermission('service.enquiry.manage')
   if (!requestId) return { ok: false, error: 'Request ID required.' } as const
 
-  const req = await db.personalShoppingRequest.findUnique({
+  const req = await (await getDb()).personalShoppingRequest.findUnique({
     where: { id: requestId },
     select: { id: true, ref: true, status: true, paymentMethod: true },
   })
@@ -531,7 +530,7 @@ export async function adminSendPaymentLink(requestId: string) {
   }
 
   try {
-    await db.personalShoppingRequest.update({
+    await (await getDb()).personalShoppingRequest.update({
       where: { id: requestId },
       data: { paymentMethod: 'link' },
     })
@@ -554,7 +553,7 @@ export async function adminApprovePayOnDelivery(requestId: string) {
   const admin = await requireStaffWithPermission('service.enquiry.manage')
   if (!requestId) return { ok: false, error: 'Request ID required.' } as const
 
-  const req = await db.personalShoppingRequest.findUnique({
+  const req = await (await getDb()).personalShoppingRequest.findUnique({
     where: { id: requestId },
     select: { id: true, ref: true, status: true, isLagos: true },
   })
@@ -573,7 +572,7 @@ export async function adminApprovePayOnDelivery(requestId: string) {
   }
 
   try {
-    await db.personalShoppingRequest.update({
+    await (await getDb()).personalShoppingRequest.update({
       where: { id: requestId },
       data: { paymentMethod: 'cod', status: 'PAID' },
     })
@@ -605,14 +604,14 @@ export async function adminMarkPSPaid(requestId: string) {
   const admin = await requireStaffWithPermission('service.enquiry.manage')
   if (!requestId) return { ok: false, error: 'Request ID required.' } as const
 
-  const req = await db.personalShoppingRequest.findUnique({
+  const req = await (await getDb()).personalShoppingRequest.findUnique({
     where: { id: requestId },
     select: { id: true, ref: true, status: true },
   })
   if (!req) return { ok: false, error: 'Request not found.' } as const
 
   try {
-    await db.personalShoppingRequest.update({
+    await (await getDb()).personalShoppingRequest.update({
       where: { id: requestId },
       data: { paymentMethod: 'paid', status: 'PAID', paidAt: new Date() },
     })
@@ -651,7 +650,7 @@ export async function adminDispatch(requestId: string, riderName: string) {
     return { ok: false, error: 'Rider name is required.' } as const
   }
 
-  const req = await db.personalShoppingRequest.findUnique({
+  const req = await (await getDb()).personalShoppingRequest.findUnique({
     where: { id: requestId },
     select: { id: true, ref: true, status: true },
   })
@@ -664,7 +663,7 @@ export async function adminDispatch(requestId: string, riderName: string) {
   }
 
   try {
-    await db.personalShoppingRequest.update({
+    await (await getDb()).personalShoppingRequest.update({
       where: { id: requestId },
       data: { riderName: riderName.trim(), status: 'FULFILLING' },
     })
@@ -696,7 +695,7 @@ export async function adminMarkDelivered(requestId: string) {
   const admin = await requireStaffWithPermission('service.enquiry.manage')
   if (!requestId) return { ok: false, error: 'Request ID required.' } as const
 
-  const req = await db.personalShoppingRequest.findUnique({
+  const req = await (await getDb()).personalShoppingRequest.findUnique({
     where: { id: requestId },
     select: { id: true, ref: true, status: true },
   })
@@ -709,7 +708,7 @@ export async function adminMarkDelivered(requestId: string) {
   }
 
   try {
-    await db.personalShoppingRequest.update({
+    await (await getDb()).personalShoppingRequest.update({
       where: { id: requestId },
       data: { status: 'DONE' },
     })
@@ -745,7 +744,7 @@ export async function adminStartFitting(requestId: string) {
   const admin = await requireStaffWithPermission('service.enquiry.manage')
   if (!requestId) return { ok: false, error: 'Request ID required.' } as const
 
-  const req = await db.personalShoppingRequest.findUnique({
+  const req = await (await getDb()).personalShoppingRequest.findUnique({
     where: { id: requestId },
     select: { id: true, ref: true, status: true, tier: true },
   })
@@ -764,7 +763,7 @@ export async function adminStartFitting(requestId: string) {
   }
 
   try {
-    await db.personalShoppingRequest.update({
+    await (await getDb()).personalShoppingRequest.update({
       where: { id: requestId },
       data: { status: 'FULFILLING' },
     })
@@ -799,7 +798,7 @@ export async function adminAddFittingTime(requestId: string, minutes: number) {
     return { ok: false, error: 'Minutes must be between 1 and 600.' } as const
   }
 
-  const req = await db.personalShoppingRequest.findUnique({
+  const req = await (await getDb()).personalShoppingRequest.findUnique({
     where: { id: requestId },
     select: { id: true, ref: true, status: true, tier: true },
   })
@@ -818,7 +817,7 @@ export async function adminAddFittingTime(requestId: string, minutes: number) {
   }
 
   try {
-    await db.personalShoppingRequest.update({
+    await (await getDb()).personalShoppingRequest.update({
       where: { id: requestId },
       data: { fittingElapsedMinutes: { increment: Math.round(minutes) } },
     })
@@ -841,7 +840,7 @@ export async function adminSendFittingPaymentLink(requestId: string) {
   const admin = await requireStaffWithPermission('service.enquiry.manage')
   if (!requestId) return { ok: false, error: 'Request ID required.' } as const
 
-  const req = await db.personalShoppingRequest.findUnique({
+  const req = await (await getDb()).personalShoppingRequest.findUnique({
     where: { id: requestId },
     select: { id: true, ref: true, status: true, tier: true },
   })
@@ -857,7 +856,7 @@ export async function adminSendFittingPaymentLink(requestId: string) {
     await computeFittingTotal(requestId)
 
   try {
-    await db.personalShoppingRequest.update({
+    await (await getDb()).personalShoppingRequest.update({
       where: { id: requestId },
       data: { paymentMethod: 'link' },
     })
@@ -891,7 +890,7 @@ export async function adminCompleteFitting(requestId: string) {
   const admin = await requireStaffWithPermission('service.enquiry.manage')
   if (!requestId) return { ok: false, error: 'Request ID required.' } as const
 
-  const req = await db.personalShoppingRequest.findUnique({
+  const req = await (await getDb()).personalShoppingRequest.findUnique({
     where: { id: requestId },
     select: { id: true, ref: true, status: true, paymentMethod: true },
   })
@@ -912,7 +911,7 @@ export async function adminCompleteFitting(requestId: string) {
   }
 
   try {
-    await db.personalShoppingRequest.update({
+    await (await getDb()).personalShoppingRequest.update({
       where: { id: requestId },
       data: { status: 'DONE' },
     })
@@ -974,7 +973,7 @@ export async function adminApplyPSDiscount(
   }
   const d = parsed.data
 
-  const req = await db.personalShoppingRequest.findUnique({
+  const req = await (await getDb()).personalShoppingRequest.findUnique({
     where: { id: requestId },
     select: {
       id: true,
@@ -1047,7 +1046,7 @@ export async function adminApplyPSDiscount(
   const label = `Staff discount: ${d.reason} (${labelSuffix})`
 
   try {
-    await db.personalShoppingRequest.update({
+    await (await getDb()).personalShoppingRequest.update({
       where: { id: requestId },
       data: {
         sourcingFeePaid: newFee,
@@ -1105,7 +1104,7 @@ export async function adminSavePSFees(input: z.infer<typeof psFeesSchema>) {
   }
 
   try {
-    await db.pSServiceSetting.upsert({
+    await (await getDb()).pSServiceSetting.upsert({
       where: { id: 'singleton' },
       create: {
         id: 'singleton',
@@ -1152,7 +1151,7 @@ export async function adminSaveDeliveryZones(
 
   try {
     for (const zItem of parsed.data) {
-      await db.pSDeliveryZone.upsert({
+      await (await getDb()).pSDeliveryZone.upsert({
         where: { zone: zItem.zone.trim() },
         create: { zone: zItem.zone.trim(), fee: zItem.fee },
         update: { fee: zItem.fee },
@@ -1209,7 +1208,7 @@ export async function adminCreatePSPromoCode(
     }
   }
 
-  const existing = await db.pSPromoCode.findUnique({
+  const existing = await (await getDb()).pSPromoCode.findUnique({
     where: { code: parsed.data.code },
   })
   if (existing) {
@@ -1217,7 +1216,7 @@ export async function adminCreatePSPromoCode(
   }
 
   try {
-    await db.pSPromoCode.create({
+    await (await getDb()).pSPromoCode.create({
       data: {
         code: parsed.data.code,
         type: parsed.data.type,
@@ -1239,11 +1238,11 @@ export async function adminTogglePSPromoCode(codeId: string) {
   await requireStaffWithPermission('service.enquiry.manage')
   if (!codeId) return { ok: false, error: 'Code ID required.' } as const
 
-  const code = await db.pSPromoCode.findUnique({ where: { id: codeId } })
+  const code = await (await getDb()).pSPromoCode.findUnique({ where: { id: codeId } })
   if (!code) return { ok: false, error: 'Code not found.' } as const
 
   try {
-    await db.pSPromoCode.update({
+    await (await getDb()).pSPromoCode.update({
       where: { id: codeId },
       data: { active: !code.active },
     })

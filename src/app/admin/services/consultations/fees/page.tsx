@@ -17,7 +17,7 @@ export default async function AdminConsultationFeesPage() {
   const perms = await getMyPermissionCodes()
 
   // Current fees (singleton)
-  const settings = await db.consultationServiceSetting.findUnique({ where: { id: 'singleton' } })
+  const settings = await (await getDb()).consultationServiceSetting.findUnique({ where: { id: 'singleton' } })
   const fees = {
     baseFee: settings?.baseFee ?? 45000,
     extraHourFee: settings?.extraHourFee ?? 10000,
@@ -26,12 +26,12 @@ export default async function AdminConsultationFeesPage() {
   }
 
   // Promo codes
-  const codes = await db.consultationPromoCode.findMany({
+  const codes = await (await getDb()).consultationPromoCode.findMany({
     orderBy: { createdAt: 'desc' },
   })
 
   // Automatic offers (discount rules)
-  const rules = await db.consultationDiscountRule.findMany({
+  const rules = await (await getDb()).consultationDiscountRule.findMany({
     orderBy: { createdAt: 'desc' },
   })
 

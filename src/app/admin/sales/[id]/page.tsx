@@ -20,7 +20,7 @@ export default async function SaleDetailPage({ params }: { params: Params }) {
   const perms = await getMyPermissionCodes()
   const { id } = await params
 
-  const sale = await db.sale.findUnique({
+  const sale = await (await getDb()).sale.findUnique({
     where: { id },
     include: {
       items: {
@@ -46,10 +46,10 @@ export default async function SaleDetailPage({ params }: { params: Params }) {
   if (!sale) notFound()
 
   // Get deal reasons
-  const dealReasons = await db.dealReason.findMany({ where: { active: true } })
+  const dealReasons = await query('SELECT * FROM "DealReason" WHERE active = true')
 
   // Get deal settings
-  const dealSettings = await db.dealSettings.findFirst() || {
+  const dealSettings = await queryOne('SELECT * FROM "DealSettings" LIMIT 1') || {
     roundTo: 50, minPercent: 5, maxPercent: 70, ownerOnlyAbove: 50,
     homeMinItems: 3, homeMaxCards: 4, countdownHours: 72, urgentHours: 24,
   }

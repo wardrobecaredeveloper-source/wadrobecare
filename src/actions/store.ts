@@ -1,6 +1,5 @@
 'use server'
 
-import { db } from '@/lib/db'
 import { generateOrderNumber, calculateDeliveryFee } from '@/lib/format'
 import { initializePaystackTransaction, verifyPaystackTransaction } from '@/lib/paystack/server'
 import { getSession } from '@/lib/session'
@@ -36,7 +35,7 @@ export type CartLineInput = {
 
 export async function getCartLinesWithProducts(lines: CartLineInput[]) {
   if (!lines.length) return []
-  const products = await db.product.findMany({
+  const products = await (await getDb()).product.findMany({
     where: { id: { in: lines.map((l) => l.productId) } },
     select: {
       ...PRODUCT_SELECT_BASE,
@@ -109,7 +108,7 @@ export async function subscribeToNewsletter(formData: FormData) {
     return { ok: false, error: 'Please enter a valid email.' }
   }
   try {
-    await db.newsletterSubscriber.upsert({
+    await (await getDb()).newsletterSubscriber.upsert({
       where: { email: parsed.data.email.toLowerCase() },
       update: { active: true },
       create: {
@@ -176,7 +175,7 @@ export async function createOrder(formData: FormData | Record<string, any>): Pro
   }
 
   // Fetch products server-side to recompute totals — never trust client prices
-  const products = await db.product.findMany({
+  const products = await (await getDb()).product.findMany({
     where: { id: { in: data.lines.map((l) => l.productId) } },
     select: {
       ...PRODUCT_SELECT_BASE,
@@ -264,7 +263,7 @@ export async function createOrder(formData: FormData | Record<string, any>): Pro
   // Apply coupon if provided
   let discount = 0
   if (data.couponCode) {
-    const coupon = await db.coupon.findUnique({ where: { code: data.couponCode.toUpperCase() } })
+    const coupon = await (await getDb()).coupon.findUnique({ where: { code: data.couponCode.toUpperCase() } })
     if (coupon && coupon.active && (!coupon.endsAt || coupon.endsAt > new Date())) {
       if (coupon.minOrder && subtotal < coupon.minOrder) {
         return { ok: false, error: `Coupon requires a minimum order of ₦${coupon.minOrder.toLocaleString()}.` }
@@ -279,7 +278,7 @@ export async function createOrder(formData: FormData | Record<string, any>): Pro
   }
 
   // Delivery fee
-  const settings = await db.adminSettings.findUnique({ where: { id: 'singleton' } })
+  const settings = await (await getDb()).adminSettings.findUnique({ where: { id: 'singleton' } })
   const deliveryFee = calculateDeliveryFee(
     subtotal - discount,
     settings?.defaultDeliveryFee ?? 2500,
@@ -293,7 +292,7 @@ export async function createOrder(formData: FormData | Record<string, any>): Pro
   const orderNumber = generateOrderNumber()
   const reference = `${orderNumber}-${Date.now().toString(36)}`
 
-  const order = await db.order.create({
+  const order = await (await getDb()).order.create({
     data: {
       orderNumber,
       userId: session?.user?.id,
@@ -424,7 +423,7 @@ export type VerifyResult =
 export async function verifyPayment(reference: string): Promise<VerifyResult> {
   if (!reference) return { ok: false, error: 'Missing payment reference.' }
 
-  const payment = await db.payment.findUnique({
+  const payment = await (await getDb()).payment.findUnique({
     where: { reference },
     include: { order: { include: { items: true } } },
   })
@@ -444,7 +443,7 @@ export async function verifyPayment(reference: string): Promise<VerifyResult> {
 
   // Verify amount matches (skip for mock)
   if (!isMock && Math.abs(paidAmount - payment.amount) > 1) {
-    await db.payment.update({
+    await (await getDb()).payment.update({
       where: { id: payment.id },
       data: {
         status: 'FAILED',
@@ -455,7 +454,7 @@ export async function verifyPayment(reference: string): Promise<VerifyResult> {
   }
 
   if (verifyResp.data.status !== 'success' && !isMock) {
-    await db.payment.update({
+    await (await getDb()).payment.update({
       where: { id: payment.id },
       data: { status: 'FAILED', rawResponse: JSON.stringify(verifyResp) },
     })
@@ -499,7 +498,7 @@ export async function verifyPayment(reference: string): Promise<VerifyResult> {
   // ── Payment receipt email (guarded: only reached when payment was not
   // previously verified, so duplicate verifications never double-send) ──
   try {
-    const receiptSettings = await db.adminSettings.findUnique({ where: { id: 'singleton' } })
+    const receiptSettings = await (await getDb()).adminSettings.findUnique({ where: { id: 'singleton' } })
     await sendPaymentReceipt(
       payment.order as unknown as EmailOrder,
       payment.order.items as unknown as EmailOrderItem[],
@@ -519,7 +518,7 @@ export async function verifyPayment(reference: string): Promise<VerifyResult> {
 
 export async function trackOrder(orderNumber: string) {
   if (!orderNumber) return null
-  const order = await db.order.findUnique({
+  const order = await (await getDb()).order.findUnique({
     where: { orderNumber: orderNumber.trim().toUpperCase() },
     include: {
       items: true,
@@ -593,16 +592,16 @@ export async function adminCreateProduct(input: Record<string, any>) {
   const data = parsed.data
   try {
     // Pre-check for SKU uniqueness — fail with a clear message instead of a Prisma error
-    const existing = await db.product.findUnique({ where: { sku: data.sku }, select: { id: true, name: true } })
+    const existing = await (await getDb()).product.findUnique({ where: { sku: data.sku }, select: { id: true, name: true } })
     if (existing) {
       return { ok: false, error: `A product with SKU "${data.sku}" already exists (${existing.name}). Use a different SKU.` }
     }
-    const existingSlug = await db.product.findUnique({ where: { slug: data.slug }, select: { id: true, name: true } })
+    const existingSlug = await (await getDb()).product.findUnique({ where: { slug: data.slug }, select: { id: true, name: true } })
     if (existingSlug) {
       return { ok: false, error: `A product with slug "${data.slug}" already exists (${existingSlug.name}). Change the slug.` }
     }
 
-    const created = await db.product.create({
+    const created = await (await getDb()).product.create({
       data: {
         name: data.name,
         slug: data.slug,
@@ -693,7 +692,7 @@ export async function adminUpdateProduct(id: string, input: Record<string, any>)
     // Fetch existing for audit diff — use explicit select to avoid fetching
     // the new SEO columns (seoH1, noindex, inSitemap) that may not exist on
     // the production DB yet (migration not applied).
-    const before = await db.product.findUnique({
+    const before = await (await getDb()).product.findUnique({
       where: { id },
       select: {
         ...PRODUCT_SELECT_BASE,
@@ -707,13 +706,13 @@ export async function adminUpdateProduct(id: string, input: Record<string, any>)
 
     // Pre-check for SKU uniqueness — make sure we're not colliding with another product
     if (data.sku !== before.sku) {
-      const skuCollision = await db.product.findUnique({ where: { sku: data.sku }, select: { id: true, name: true } })
+      const skuCollision = await (await getDb()).product.findUnique({ where: { sku: data.sku }, select: { id: true, name: true } })
       if (skuCollision && skuCollision.id !== id) {
         return { ok: false, error: `A different product (${skuCollision.name}) already uses SKU "${data.sku}".` }
       }
     }
     if (data.slug !== before.slug) {
-      const slugCollision = await db.product.findUnique({ where: { slug: data.slug }, select: { id: true, name: true } })
+      const slugCollision = await (await getDb()).product.findUnique({ where: { slug: data.slug }, select: { id: true, name: true } })
       if (slugCollision && slugCollision.id !== id) {
         return { ok: false, error: `A different product (${slugCollision.name}) already uses slug "${data.slug}".` }
       }
@@ -811,10 +810,10 @@ export async function adminUpdateProduct(id: string, input: Record<string, any>)
 export async function adminDeleteProduct(id: string) {
   const user = await requireStaffWithPermission('product.delete')
   try {
-    const product = await db.product.findUnique({ where: { id }, select: { name: true, sku: true, slug: true } })
+    const product = await (await getDb()).product.findUnique({ where: { id }, select: { name: true, sku: true, slug: true } })
     if (!product) return { ok: false, error: 'Product not found' }
 
-    await db.product.delete({ where: { id } })
+    await (await getDb()).product.delete({ where: { id } })
 
     await auditLog({
       actorId: user.id,
@@ -845,7 +844,7 @@ export async function adminUpdateOrderStatus(orderId: string, status: any, note?
   const user = await requireStaffWithPermission(permCode)
 
   try {
-    const before = await db.order.findUnique({
+    const before = await (await getDb()).order.findUnique({
       where: { id: orderId },
       select: { orderNumber: true, status: true, trackingNumber: true, customerName: true },
     })
@@ -892,8 +891,8 @@ export async function adminUpdateOrderStatus(orderId: string, status: any, note?
 export async function adminUpdateSettings(input: Record<string, any>) {
   const user = await requireStaffWithPermission('settings.manage')
   try {
-    const before = await db.adminSettings.findUnique({ where: { id: 'singleton' } })
-    await db.adminSettings.upsert({
+    const before = await (await getDb()).adminSettings.findUnique({ where: { id: 'singleton' } })
+    await (await getDb()).adminSettings.upsert({
       where: { id: 'singleton' },
       update: input,
       create: { id: 'singleton', ...input },
@@ -917,8 +916,8 @@ export async function adminUpdateSettings(input: Record<string, any>) {
 export async function adminUpdateHomepageContent(input: Record<string, any>) {
   const user = await requireStaffWithPermission('cms.manage')
   try {
-    const before = await db.homepageContent.findUnique({ where: { id: 'singleton' } })
-    await db.homepageContent.upsert({
+    const before = await (await getDb()).homepageContent.findUnique({ where: { id: 'singleton' } })
+    await (await getDb()).homepageContent.upsert({
       where: { id: 'singleton' },
       update: input,
       create: { id: 'singleton', ...input },
@@ -944,12 +943,12 @@ export async function adminUpdateHomepageContent(input: Record<string, any>) {
 // ============================================================
 async function createStoreNotification(input: { type: 'NEW_CUSTOMER' | 'SYSTEM'; title: string; body?: string; link?: string }) {
   try {
-    const staff = await db.user.findMany({
+    const staff = await (await getDb()).user.findMany({
       where: { role: { not: 'CUSTOMER' }, active: true },
       select: { id: true },
     })
     if (!staff.length) return
-    await db.notification.createMany({
+    await (await getDb()).notification.createMany({
       data: staff.map((s) => ({
         recipientId: s.id,
         type: input.type,
@@ -988,12 +987,12 @@ export async function registerUser(formData: FormData) {
   }
   const { name, email, password, phone } = parsed.data
   const bcrypt = await import('bcryptjs')
-  const existing = await db.user.findUnique({ where: { email: email.toLowerCase() } })
+  const existing = await (await getDb()).user.findUnique({ where: { email: email.toLowerCase() } })
   if (existing) {
     return { ok: false, error: 'An account with this email already exists.' }
   }
   const passwordHash = await bcrypt.hash(password, 10)
-  const createdUser = await db.user.create({
+  const createdUser = await (await getDb()).user.create({
     data: {
       name,
       email: email.toLowerCase(),
@@ -1034,15 +1033,15 @@ export async function saveAddress(formData: FormData) {
   const id = formData.get('id') as string | null
   try {
     if (data.isDefault) {
-      await db.address.updateMany({
+      await (await getDb()).address.updateMany({
         where: { userId: session.user.id },
         data: { isDefault: false },
       })
     }
     if (id) {
-      await db.address.update({ where: { id }, data })
+      await (await getDb()).address.update({ where: { id }, data })
     } else {
-      await db.address.create({ data: { ...data, userId: session.user.id } })
+      await (await getDb()).address.create({ data: { ...data, userId: session.user.id } })
     }
     revalidatePath('/account/addresses')
     return { ok: true }
@@ -1054,7 +1053,7 @@ export async function saveAddress(formData: FormData) {
 export async function deleteAddress(id: string) {
   const session = await getSession()
   if (!session?.user?.id) return { ok: false, error: 'Not authenticated' }
-  await db.address.deleteMany({ where: { id, userId: session.user.id } })
+  await (await getDb()).address.deleteMany({ where: { id, userId: session.user.id } })
   revalidatePath('/account/addresses')
   return { ok: true }
 }
@@ -1078,7 +1077,7 @@ export async function updateProfile(formData: FormData) {
   }
   const { name, phone, whatsappNumber } = parsed.data
   try {
-    await db.user.update({
+    await (await getDb()).user.update({
       where: { id: session.user.id },
       data: {
         name,
@@ -1127,11 +1126,11 @@ export async function submitServiceEnquiry(formData: FormData) {
 
   // Generate enquiry number: SVC-YYYY-NNNN
   const year = new Date().getFullYear()
-  const count = await db.serviceEnquiry.count()
+  const count = await (await getDb()).serviceEnquiry.count()
   const enquiryNumber = `SVC-${year}-${String(count + 1).padStart(4, '0')}`
 
   try {
-    const created = await db.serviceEnquiry.create({
+    const created = await (await getDb()).serviceEnquiry.create({
       data: {
         enquiryNumber,
         userId,
@@ -1160,7 +1159,7 @@ export async function submitServiceEnquiry(formData: FormData) {
     // ── Email alert to the store owner ──
     // Best-effort — never blocks the enquiry submission.
     try {
-      const settings = await db.adminSettings.findUnique({ where: { id: 'singleton' } })
+      const settings = await (await getDb()).adminSettings.findUnique({ where: { id: 'singleton' } })
       await notifyAdminServiceEnquiry({
         enquiryNumber: created.enquiryNumber,
         customerName: created.customerName,

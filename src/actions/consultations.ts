@@ -22,7 +22,6 @@
  *      `submitRescheduleSuggestion`.
  */
 
-import { db } from '@/lib/db'
 import { getSession } from '@/lib/session'
 import { requireStaffWithPermission } from '@/lib/permissions'
 import { initializePaystackTransaction, verifyPaystackTransaction } from '@/lib/paystack/server'
@@ -61,7 +60,7 @@ async function writeBookingEvent(
   opts?: { actorId?: string; actorType?: string; note?: string; channel?: string },
 ) {
   try {
-    await db.bookingEvent.create({
+    await (await getDb()).bookingEvent.create({
       data: {
         bookingId,
         actorId: opts?.actorId ?? null,
@@ -86,7 +85,7 @@ async function writeBookingEvent(
  * Falls back to 1 if no WC-CONS-* bookings exist yet.
  */
 async function nextBookingNumber(): Promise<string> {
-  const last = await db.consultationBooking.findFirst({
+  const last = await (await getDb()).consultationBooking.findFirst({
     where: { bookingNumber: { startsWith: 'WC-CONS-' } },
     orderBy: { bookingNumber: 'desc' },
     select: { bookingNumber: true },
@@ -122,7 +121,7 @@ function dateOnly(s: string): Date {
  */
 async function reapExpiredHolds() {
   try {
-    await db.consultationBooking.deleteMany({
+    await (await getDb()).consultationBooking.deleteMany({
       where: {
         status: 'HELD',
         holdUntil: { lt: new Date() },
@@ -146,7 +145,7 @@ export async function getConsultationSlotsTaken(opts?: { from?: string; to?: str
     ? dateOnly(opts.to)
     : new Date(Date.UTC(new Date().getUTCFullYear() + 1, 0, 1))
 
-  const rows = await db.consultationBooking.findMany({
+  const rows = await (await getDb()).consultationBooking.findMany({
     where: {
       slotDate: { gte: from, lte: to },
       // NEEDS_NEW_DATE bookings still own their slot while the
@@ -216,7 +215,7 @@ export async function holdConsultationSlot(input: z.infer<typeof holdSchema>) {
   }
 
   // Reject already-taken/active-hold on this exact slot
-  const clash = await db.consultationBooking.findFirst({
+  const clash = await (await getDb()).consultationBooking.findFirst({
     where: {
       slotDate: slotDateObj,
       slotTime: d.slotTime,
@@ -248,7 +247,7 @@ export async function holdConsultationSlot(input: z.infer<typeof holdSchema>) {
     attempts++
     const bookingNumber = await nextBookingNumber()
     try {
-      const created = await db.consultationBooking.create({
+      const created = await (await getDb()).consultationBooking.create({
         data: {
           bookingNumber,
           userId,
@@ -313,7 +312,7 @@ export async function holdConsultationSlot(input: z.infer<typeof holdSchema>) {
 // ============================================================
 
 export async function initializeConsultationPayment(bookingNumber: string) {
-  const booking = await db.consultationBooking.findUnique({
+  const booking = await (await getDb()).consultationBooking.findUnique({
     where: { bookingNumber },
     select: {
       id: true,
@@ -342,7 +341,7 @@ export async function initializeConsultationPayment(bookingNumber: string) {
   // Persist the reference so the webhook + verify can find the row.
   // (paymentReference is unique — but a single booking may re-init if the
   // customer closed the popup; we just overwrite the latest reference.)
-  await db.consultationBooking.update({
+  await (await getDb()).consultationBooking.update({
     where: { id: booking.id },
     data: { paymentReference: reference },
   })
@@ -402,7 +401,7 @@ export async function initializeConsultationPayment(bookingNumber: string) {
 export async function confirmConsultationPayment(reference: string) {
   if (!reference) return { ok: false, error: 'Missing payment reference.' } as const
 
-  const booking = await db.consultationBooking.findUnique({
+  const booking = await (await getDb()).consultationBooking.findUnique({
     where: { paymentReference: reference },
     include: { user: { select: { id: true, name: true, email: true } } },
   })
@@ -490,7 +489,7 @@ export async function confirmConsultationPayment(reference: string) {
 // ============================================================
 
 export async function getConsultationByBookingNumber(bookingNumber: string) {
-  const b = await db.consultationBooking.findUnique({
+  const b = await (await getDb()).consultationBooking.findUnique({
     where: { bookingNumber },
     select: {
       id: true,
@@ -524,11 +523,11 @@ export async function getConsultationByBookingNumber(bookingNumber: string) {
   // (the old `proposedSlots` JSON column was removed). Fan out both
   // queries in parallel.
   const [events, rescheduleOffers] = await Promise.all([
-    db.bookingEvent.findMany({
+    (await getDb()).bookingEvent.findMany({
       where: { bookingId: b.id },
       orderBy: { createdAt: 'desc' },
     }),
-    db.rescheduleOffer.findMany({
+    (await getDb()).rescheduleOffer.findMany({
       where: { bookingId: b.id },
       orderBy: { offeredAt: 'asc' },
     }),
@@ -562,7 +561,7 @@ export async function getConsultationByBookingNumber(bookingNumber: string) {
  * `acceptRescheduleSlot` matches the order the admin proposed.
  */
 async function parseProposedSlots(bookingId: string): Promise<Array<{ date: string; time: string }>> {
-  const offers = await db.rescheduleOffer.findMany({
+  const offers = await (await getDb()).rescheduleOffer.findMany({
     where: { bookingId },
     orderBy: { offeredAt: 'asc' },
     select: { slotDate: true, slotTime: true },
@@ -578,7 +577,7 @@ async function parseProposedSlots(bookingId: string): Promise<Array<{ date: stri
 // ============================================================
 
 export async function acceptRescheduleSlot(bookingNumber: string, slotIndex: number) {
-  const b = await db.consultationBooking.findUnique({ where: { bookingNumber } })
+  const b = await (await getDb()).consultationBooking.findUnique({ where: { bookingNumber } })
   if (!b) return { ok: false, error: 'Booking not found.' } as const
   if (b.status !== 'NEEDS_NEW_DATE') {
     return { ok: false, error: 'This booking is not awaiting a reschedule.' } as const
@@ -587,7 +586,7 @@ export async function acceptRescheduleSlot(bookingNumber: string, slotIndex: num
   // Load the admin's offered slots from the RescheduleOffer table.
   // Ordered by offeredAt so `slotIndex` matches the order the customer
   // saw in the picker.
-  const offers = await db.rescheduleOffer.findMany({
+  const offers = await (await getDb()).rescheduleOffer.findMany({
     where: { bookingId: b.id },
     orderBy: { offeredAt: 'asc' },
   })
@@ -603,7 +602,7 @@ export async function acceptRescheduleSlot(bookingNumber: string, slotIndex: num
   // booked the same slot directly. The current booking's own row
   // doesn't count (it's about to be moved).
   const slotDateObj = dateOnly(pickDate)
-  const clash = await db.consultationBooking.findFirst({
+  const clash = await (await getDb()).consultationBooking.findFirst({
     where: {
       id: { not: b.id },
       slotDate: slotDateObj,
@@ -620,7 +619,7 @@ export async function acceptRescheduleSlot(bookingNumber: string, slotIndex: num
   }
 
   try {
-    await db.consultationBooking.update({
+    await (await getDb()).consultationBooking.update({
       where: { id: b.id },
       data: {
         originalSlotDate: b.originalSlotDate ?? b.slotDate,
@@ -633,11 +632,11 @@ export async function acceptRescheduleSlot(bookingNumber: string, slotIndex: num
     })
     // Stamp the chosen offer. Clear any previously-chosen offers on the
     // same booking first (there should only ever be one chosen).
-    await db.rescheduleOffer.updateMany({
+    await (await getDb()).rescheduleOffer.updateMany({
       where: { bookingId: b.id, chosenAt: { not: null } },
       data: { chosenAt: null },
     })
-    await db.rescheduleOffer.update({
+    await (await getDb()).rescheduleOffer.update({
       where: { id: pick.id },
       data: { chosenAt: new Date() },
     })
@@ -668,7 +667,7 @@ export async function acceptRescheduleSlot(bookingNumber: string, slotIndex: num
 // ============================================================
 
 export async function submitRescheduleSuggestion(bookingNumber: string, freeText: string) {
-  const b = await db.consultationBooking.findUnique({ where: { bookingNumber } })
+  const b = await (await getDb()).consultationBooking.findUnique({ where: { bookingNumber } })
   if (!b) return { ok: false, error: 'Booking not found.' } as const
   if (b.status !== 'NEEDS_NEW_DATE') {
     return { ok: false, error: 'This booking is not awaiting a reschedule.' } as const
@@ -682,7 +681,7 @@ export async function submitRescheduleSuggestion(bookingNumber: string, freeText
   // so the booking detail page keeps showing the "we have your suggestions"
   // banner until staff confirm manually.
   try {
-    await db.consultationBooking.update({
+    await (await getDb()).consultationBooking.update({
       where: { id: b.id },
       data: {
         // Append to rescheduleReason so staff see both the original reason
@@ -737,7 +736,7 @@ export async function adminProposeReschedule(input: z.infer<typeof proposeSchema
   }
   const d = parsed.data
 
-  const b = await db.consultationBooking.findUnique({ where: { id: d.bookingId } })
+  const b = await (await getDb()).consultationBooking.findUnique({ where: { id: d.bookingId } })
   if (!b) return { ok: false, error: 'Booking not found.' } as const
   // Allow reschedule proposal from PAID or CONFIRMED (a rescheduled
   // booking sits back at PAID after acceptRescheduleSlot, so PAID
@@ -752,7 +751,7 @@ export async function adminProposeReschedule(input: z.infer<typeof proposeSchema
   }
 
   try {
-    await db.consultationBooking.update({
+    await (await getDb()).consultationBooking.update({
       where: { id: b.id },
       data: {
         status: 'NEEDS_NEW_DATE',
@@ -766,8 +765,8 @@ export async function adminProposeReschedule(input: z.infer<typeof proposeSchema
     // set before writing the new one — the customer only sees the
     // latest slots. Each offer is its own row in the RescheduleOffer
     // table now (the old `proposedSlots` JSON column was removed).
-    await db.rescheduleOffer.deleteMany({ where: { bookingId: b.id } })
-    await db.rescheduleOffer.createMany({
+    await (await getDb()).rescheduleOffer.deleteMany({ where: { bookingId: b.id } })
+    await (await getDb()).rescheduleOffer.createMany({
       data: d.slots.map((s) => ({
         bookingId: b.id,
         slotDate: dateOnly(s.date),
@@ -828,7 +827,7 @@ export async function adminManualReschedule(input: z.infer<typeof manualReschedu
   }
   const d = parsed.data
 
-  const b = await db.consultationBooking.findUnique({ where: { id: d.bookingId } })
+  const b = await (await getDb()).consultationBooking.findUnique({ where: { id: d.bookingId } })
   if (!b) return { ok: false, error: 'Booking not found.' } as const
   // Only bookings currently in a reschedule flow can be manually
   // moved. NEEDS_NEW_DATE (admin proposed, customer hasn't accepted)
@@ -850,7 +849,7 @@ export async function adminManualReschedule(input: z.infer<typeof manualReschedu
 
   // Reject if the target slot is already taken by another PAID/CONFIRMED/HELD booking.
   // (The current booking's own row doesn't count.)
-  const clash = await db.consultationBooking.findFirst({
+  const clash = await (await getDb()).consultationBooking.findFirst({
     where: {
       id: { not: b.id },
       slotDate: slotDateObj,
@@ -868,7 +867,7 @@ export async function adminManualReschedule(input: z.infer<typeof manualReschedu
   }
 
   try {
-    await db.consultationBooking.update({
+    await (await getDb()).consultationBooking.update({
       where: { id: b.id },
       data: {
         originalSlotDate: b.originalSlotDate ?? b.slotDate,
@@ -930,13 +929,13 @@ export async function adminManualReschedule(input: z.infer<typeof manualReschedu
 
 export async function adminConfirmConsultation(bookingId: string) {
   const admin = await requireStaffWithPermission('service.enquiry.manage')
-  const b = await db.consultationBooking.findUnique({ where: { id: bookingId } })
+  const b = await (await getDb()).consultationBooking.findUnique({ where: { id: bookingId } })
   if (!b) return { ok: false, error: 'Booking not found.' } as const
   if (b.status !== 'PAID') {
     return { ok: false, error: 'Only paid bookings can be confirmed.' } as const
   }
   try {
-    await db.consultationBooking.update({
+    await (await getDb()).consultationBooking.update({
       where: { id: bookingId },
       data: { status: 'CONFIRMED' },
     })
@@ -970,10 +969,10 @@ export async function adminConfirmConsultation(bookingId: string) {
 
 export async function adminCompleteConsultation(bookingId: string) {
   const admin = await requireStaffWithPermission('service.enquiry.manage')
-  const b = await db.consultationBooking.findUnique({ where: { id: bookingId } })
+  const b = await (await getDb()).consultationBooking.findUnique({ where: { id: bookingId } })
   if (!b) return { ok: false, error: 'Booking not found.' } as const
   try {
-    await db.consultationBooking.update({
+    await (await getDb()).consultationBooking.update({
       where: { id: bookingId },
       data: { status: 'COMPLETED' },
     })
@@ -1010,12 +1009,12 @@ async function createStaffNotificationSafe(input: {
   link?: string
 }) {
   try {
-    const staff = await db.user.findMany({
+    const staff = await (await getDb()).user.findMany({
       where: { role: { not: 'CUSTOMER' }, active: true },
       select: { id: true },
     })
     if (!staff.length) return
-    await db.notification.createMany({
+    await (await getDb()).notification.createMany({
       data: staff.map((s) => ({
         recipientId: s.id,
         type: input.type,

@@ -21,7 +21,6 @@
  * Audit writes are best-effort — failures here should never break the
  * main operation. They're wrapped in try/catch internally.
  */
-import { db } from '@/lib/db'
 import { headers } from 'next/headers'
 
 export type AuditLogInput = {
@@ -43,7 +42,7 @@ export async function auditLog(input: AuditLogInput) {
       null
     const userAgent = h.get('user-agent') || null
 
-    await db.auditLog.create({
+    await (await getDb()).auditLog.create({
       data: {
         actorId: input.actorId,
         action: input.action,

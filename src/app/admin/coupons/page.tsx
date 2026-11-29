@@ -35,7 +35,7 @@ export default async function AdminCouponsPage({
   const perms = await getMyPermissionCodes()
   const { q } = await searchParams
 
-  const coupons = await db.coupon.findMany({
+  const coupons = await (await getDb()).coupon.findMany({
     where: q ? { code: { contains: q.toUpperCase() } } : undefined,
     orderBy: { createdAt: 'desc' },
     take: 200,

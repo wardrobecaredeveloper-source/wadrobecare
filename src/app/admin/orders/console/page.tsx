@@ -114,7 +114,7 @@ export default async function AdminOrderConsolePage({
   // Pull the 200 most recent orders — same as /admin/orders. Real data only,
   // no mocks. Items + statusHistory + payments + orderNotes all eager-loaded
   // so the console can render any order without a round-trip.
-  const orders = await db.order.findMany({
+  const orders = await (await getDb()).order.findMany({
     orderBy: { createdAt: 'desc' },
     include: {
       items: true,

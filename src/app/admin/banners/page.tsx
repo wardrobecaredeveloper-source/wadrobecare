@@ -29,7 +29,7 @@ export default async function AdminBannersPage() {
   const admin = await requireAdmin()
   const perms = await getMyPermissionCodes()
 
-  const banners = await db.promotionalBanner.findMany({
+  const banners = await (await getDb()).promotionalBanner.findMany({
     orderBy: [{ order: 'asc' }, { createdAt: 'desc' }],
     take: 100,
   })

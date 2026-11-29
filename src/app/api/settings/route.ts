@@ -1,8 +1,7 @@
 import { NextResponse } from 'next/server'
-import { db } from '@/lib/db'
 
 export async function GET() {
-  const s = await db.adminSettings.findUnique({ where: { id: 'singleton' } })
+  const s = await (await getDb()).adminSettings.findUnique({ where: { id: 'singleton' } })
   // Only return safe public fields (no secrets)
   return NextResponse.json({
     whatsappNumber: s?.whatsappNumber ?? '2348000000000',

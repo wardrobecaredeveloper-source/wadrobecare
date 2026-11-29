@@ -18,7 +18,7 @@ export default async function AdminConsultationRolesPage() {
   const perms = await getMyPermissionCodes()
 
   // Load staff (non-customer users)
-  const people = await db.user.findMany({
+  const people = await (await getDb()).user.findMany({
     where: { role: { not: 'CUSTOMER' } },
     select: { id: true, name: true, email: true, role: true, active: true },
     orderBy: { name: 'asc' },

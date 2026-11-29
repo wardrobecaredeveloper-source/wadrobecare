@@ -16,13 +16,13 @@ export default async function AdminPSShortlistPage({ searchParams }: { searchPar
   const sp = await searchParams
   const selectedId = typeof sp.selected === 'string' ? sp.selected : null
 
-  const requests = await db.personalShoppingRequest.findMany({
+  const requests = await (await getDb()).personalShoppingRequest.findMany({
     where: { status: { in: ['SOURCING', 'SENT', 'APPROVED'] } },
     orderBy: { createdAt: 'desc' },
   })
 
   const requestIds = requests.map((r) => r.id)
-  const allItems = await db.pSItem.findMany({ where: { requestId: { in: requestIds } }, orderBy: { createdAt: 'asc' } })
+  const allItems = await (await getDb()).pSItem.findMany({ where: { requestId: { in: requestIds } }, orderBy: { createdAt: 'asc' } })
   const itemsByRequest = new Map<string, typeof allItems>()
   allItems.forEach((i) => {
     if (!itemsByRequest.has(i.requestId)) itemsByRequest.set(i.requestId, [])

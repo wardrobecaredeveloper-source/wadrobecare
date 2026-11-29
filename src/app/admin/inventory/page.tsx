@@ -34,7 +34,7 @@ export default async function AdminInventoryPage({
   const perms = await getMyPermissionCodes()
   const { q, status } = await searchParams
 
-  const variants = await db.productVariant.findMany({
+  const variants = await (await getDb()).productVariant.findMany({
     include: {
       product: { select: { id: true, name: true, slug: true } },
     },

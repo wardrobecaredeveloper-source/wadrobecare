@@ -21,7 +21,7 @@ export default async function EditStaffPage({
   const perms = await getMyPermissionCodes()
   const { id } = await params
 
-  const staff = await db.user.findUnique({
+  const staff = await (await getDb()).user.findUnique({
     where: { id },
     select: {
       id: true, name: true, email: true, role: true,

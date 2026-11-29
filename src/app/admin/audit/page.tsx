@@ -43,7 +43,7 @@ export default async function AdminAuditPage({
   const perms = await getMyPermissionCodes()
   const { action, entityType, actorId } = await searchParams
 
-  const logs = await db.auditLog.findMany({
+  const logs = await (await getDb()).auditLog.findMany({
     where: {
       ...(action ? { action: { contains: action } } : {}),
       ...(entityType ? { entityType } : {}),
@@ -57,12 +57,12 @@ export default async function AdminAuditPage({
   })
 
   // Distinct values for filters
-  const distinctActions = await db.auditLog.findMany({
+  const distinctActions = await (await getDb()).auditLog.findMany({
     distinct: ['action'],
     select: { action: true },
     take: 200,
   })
-  const distinctEntities = await db.auditLog.findMany({
+  const distinctEntities = await (await getDb()).auditLog.findMany({
     distinct: ['entityType'],
     select: { entityType: true },
     take: 100,

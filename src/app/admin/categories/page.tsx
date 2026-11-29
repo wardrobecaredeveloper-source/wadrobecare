@@ -35,7 +35,7 @@ export default async function AdminCategoriesPage({
   const perms = await getMyPermissionCodes()
   const { q } = await searchParams
 
-  const categories = await db.category.findMany({
+  const categories = await (await getDb()).category.findMany({
     where: q
       ? {
           OR: [

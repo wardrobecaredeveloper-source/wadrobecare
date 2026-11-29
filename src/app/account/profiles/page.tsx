@@ -3,7 +3,6 @@ import { Navbar } from '@/components/layout/navbar'
 import { Footer } from '@/components/layout/footer'
 import { AccountShell } from '@/components/account/account-shell'
 import { requireUser } from '@/lib/session'
-import { db } from '@/lib/db'
 import { ProfilesClient } from './profiles-client'
 
 export const dynamic = 'force-dynamic'
@@ -19,7 +18,7 @@ export default async function ProfilesPage() {
   const user = await requireUser()
 
   const [addressesCount] = await Promise.all([
-    db.address.count({ where: { userId: user.id } }),
+    (await getDb()).address.count({ where: { userId: user.id } }),
   ])
   const hasContact = Boolean((user as any).phone || (user as any).whatsappNumber)
   const userName = user.name?.trim() || 'You'

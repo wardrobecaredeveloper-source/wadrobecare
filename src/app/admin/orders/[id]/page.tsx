@@ -43,7 +43,7 @@ export default async function AdminOrderDetailPage({
   const perms = await getMyPermissionCodes()
   const { id } = await params
 
-  const order = await db.order.findUnique({
+  const order = await (await getDb()).order.findUnique({
     where: { id },
     include: {
       items: true,

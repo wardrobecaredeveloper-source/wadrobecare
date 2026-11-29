@@ -17,7 +17,7 @@ export default async function SeoRedirectsPage() {
   await requireSuperAdmin()
   const perms = await getMyPermissionCodes()
 
-  const redirects = await db.redirect.findMany({
+  const redirects = await (await getDb()).redirect.findMany({
     orderBy: { createdAt: 'desc' },
     select: {
       id: true,

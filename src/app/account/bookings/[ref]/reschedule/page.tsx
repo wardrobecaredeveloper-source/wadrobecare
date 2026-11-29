@@ -5,7 +5,6 @@ import { Navbar } from '@/components/layout/navbar'
 import { Footer } from '@/components/layout/footer'
 import { AccountShell } from '@/components/account/account-shell'
 import { requireUser } from '@/lib/session'
-import { db } from '@/lib/db'
 import { getConsultationByBookingNumber } from '@/actions/consultations'
 import { RescheduleClient } from './reschedule-client'
 import { Check } from 'lucide-react'
@@ -46,7 +45,7 @@ export default async function RescheduleBookingPage({
   if (!booking) notFound()
 
   // Visibility check
-  const raw = await db.consultationBooking.findUnique({
+  const raw = await (await getDb()).consultationBooking.findUnique({
     where: { bookingNumber },
     select: { userId: true },
   })

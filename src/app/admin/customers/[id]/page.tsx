@@ -41,7 +41,7 @@ export default async function AdminCustomerDetailPage({
   const { id } = await params
 
   const [customer, auditEntries] = await Promise.all([
-    db.user.findUnique({
+    (await getDb()).user.findUnique({
       where: { id },
       include: {
         orders: {
@@ -61,7 +61,7 @@ export default async function AdminCustomerDetailPage({
         },
       },
     }),
-    db.auditLog.findMany({
+    (await getDb()).auditLog.findMany({
       where: { entityType: 'User', entityId: id },
       orderBy: { createdAt: 'desc' },
       take: 50,

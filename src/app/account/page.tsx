@@ -6,7 +6,6 @@ import { AccountShell, SignOutButton } from '@/components/account/account-shell'
 import { OrderStatusBadge } from '@/components/account/order-status-badge'
 import { WishlistCount } from '@/components/account/wishlist-count'
 import { requireUser } from '@/lib/session'
-import { db } from '@/lib/db'
 import { formatNGN, formatDate } from '@/lib/format'
 import { Button } from '@/components/ui/button'
 
@@ -28,18 +27,18 @@ export default async function AccountOverviewPage() {
   const user = await requireUser()
 
   const [orders, addresses, orderCount, lifetimeSpend] = await Promise.all([
-    db.order.findMany({
+    (await getDb()).order.findMany({
       where: { userId: user.id },
       orderBy: { createdAt: 'desc' },
       take: 3,
       include: { items: { take: 1 } },
     }),
-    db.address.findMany({
+    (await getDb()).address.findMany({
       where: { userId: user.id },
       orderBy: [{ isDefault: 'desc' }, { createdAt: 'desc' }],
     }),
-    db.order.count({ where: { userId: user.id } }),
-    db.order.aggregate({
+    (await getDb()).order.count({ where: { userId: user.id } }),
+    (await getDb()).order.aggregate({
       where: {
         userId: user.id,
         status: { notIn: ['CANCELLED', 'REFUNDED'] },

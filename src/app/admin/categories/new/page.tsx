@@ -14,7 +14,7 @@ export const metadata = {
 export default async function NewCategoryPage() {
   await requireAdmin()
   const perms = await getMyPermissionCodes()
-  const parents = await db.category.findMany({
+  const parents = await (await getDb()).category.findMany({
     where: { parentId: null },
     orderBy: { name: 'asc' },
     select: { id: true, name: true, slug: true },

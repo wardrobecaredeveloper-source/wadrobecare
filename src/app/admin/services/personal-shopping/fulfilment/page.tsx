@@ -16,22 +16,22 @@ export default async function AdminPSFulfilmentPage({ searchParams }: { searchPa
   const sp = await searchParams
   const selectedId = typeof sp.selected === 'string' ? sp.selected : null
 
-  const requests = await db.personalShoppingRequest.findMany({
+  const requests = await (await getDb()).personalShoppingRequest.findMany({
     where: { status: { in: ['APPROVED', 'PAID', 'FULFILLING', 'DONE'] } },
     orderBy: { createdAt: 'desc' },
   })
 
   const requestIds = requests.map((r) => r.id)
   const [allItems, allEvents] = await Promise.all([
-    db.pSItem.findMany({ where: { requestId: { in: requestIds } }, orderBy: { createdAt: 'asc' } }),
-    db.pSEvent.findMany({ where: { requestId: { in: requestIds } }, orderBy: { createdAt: 'desc' }, take: 200 }),
+    (await getDb()).pSItem.findMany({ where: { requestId: { in: requestIds } }, orderBy: { createdAt: 'asc' } }),
+    (await getDb()).pSEvent.findMany({ where: { requestId: { in: requestIds } }, orderBy: { createdAt: 'desc' }, take: 200 }),
   ])
   const itemsByRequest = new Map<string, typeof allItems>()
   allItems.forEach((i) => { if (!itemsByRequest.has(i.requestId)) itemsByRequest.set(i.requestId, []); itemsByRequest.get(i.requestId)!.push(i) })
   const eventsByRequest = new Map<string, typeof allEvents>()
   allEvents.forEach((e) => { if (!eventsByRequest.has(e.requestId)) eventsByRequest.set(e.requestId, []); if ((eventsByRequest.get(e.requestId)?.length ?? 0) < 6) eventsByRequest.get(e.requestId)!.push(e) })
 
-  const settings = await db.pSServiceSetting.findUnique({ where: { id: 'singleton' } })
+  const settings = await (await getDb()).pSServiceSetting.findUnique({ where: { id: 'singleton' } })
 
   return (
     <AdminLayout title="Fulfilment" description="Dispatch deliveries and run in-person fittings." permissions={perms}>

@@ -19,7 +19,6 @@
  *     and never throw.
  */
 
-import { db } from '@/lib/db'
 
 const TERMII_ENDPOINT = 'https://api.termii.com/api/sms/send'
 const SMS_TIMEOUT_MS = 8000
@@ -52,7 +51,7 @@ export async function resolveOwnerPhone(): Promise<OwnerPhoneResolution> {
     return { phone: process.env.TERMII_TO.trim(), source: 'TERMII_TO' }
   }
   try {
-    const settings = await db.adminSettings.findUnique({
+    const settings = await (await getDb()).adminSettings.findUnique({
       where: { id: 'singleton' },
       select: { supportPhone: true, whatsappNumber: true },
     })
@@ -136,7 +135,7 @@ async function logSmsAttempt(input: {
   recipientSource?: string | null
 }) {
   try {
-    await db.smsLog.create({
+    await (await getDb()).smsLog.create({
       data: {
         reason: input.reason,
         orderId: input.orderId ?? null,

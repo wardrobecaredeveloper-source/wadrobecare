@@ -21,7 +21,7 @@ export default async function EditFaqPage({
   const perms = await getMyPermissionCodes()
   const { id } = await params
 
-  const faq = await db.fAQ.findUnique({
+  const faq = await (await getDb()).fAQ.findUnique({
     where: { id },
     select: {
       id: true, question: true, answer: true,

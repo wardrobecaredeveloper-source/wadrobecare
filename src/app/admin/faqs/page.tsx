@@ -29,7 +29,7 @@ export default async function AdminFaqsPage() {
   const admin = await requireAdmin()
   const perms = await getMyPermissionCodes()
 
-  const faqs = await db.fAQ.findMany({
+  const faqs = await (await getDb()).fAQ.findMany({
     orderBy: [{ category: 'asc' }, { order: 'asc' }, { createdAt: 'desc' }],
     take: 200,
   })

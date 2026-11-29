@@ -1,5 +1,4 @@
 import type { MetadataRoute } from 'next'
-import { db } from '@/lib/db'
 import { SERVICES } from '@/lib/services-data'
 import { STATIC_PAGES } from '@/lib/seo'
 
@@ -34,7 +33,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   // ── SeoOverride table — may not exist if migration hasn't been applied ──
   let overrideMap = new Map<string, { noindex: boolean; inSitemap: boolean; contentType: string }>()
   try {
-    const overrides = await db.seoOverride.findMany({
+    const overrides = await (await getDb()).seoOverride.findMany({
       select: { route: true, noindex: true, inSitemap: true, contentType: true },
     })
     overrideMap = new Map(overrides.map((o) => [o.route, o]))
@@ -47,7 +46,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   let productPages: MetadataRoute.Sitemap = []
   try {
     // Try with the new SEO columns
-    const products = await db.product.findMany({
+    const products = await (await getDb()).product.findMany({
       where: {
         published: true,
         status: 'ACTIVE',
@@ -65,7 +64,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   } catch (e: any) {
     // Migration not applied yet — fall back to the pre-SEO-Manager query
     console.warn('[sitemap] falling back to pre-SEO-Manager product query:', e?.message?.slice(0, 100))
-    const products = await db.product.findMany({
+    const products = await (await getDb()).product.findMany({
       where: { published: true, status: 'ACTIVE' },
       select: { slug: true, updatedAt: true },
     })
@@ -80,7 +79,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   // ── Categories ──
   let categoryPages: MetadataRoute.Sitemap = []
   try {
-    const categories = await db.category.findMany({
+    const categories = await (await getDb()).category.findMany({
       where: {
         active: true,
         inSitemap: true,
@@ -96,7 +95,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     }))
   } catch (e: any) {
     console.warn('[sitemap] falling back to pre-SEO-Manager category query:', e?.message?.slice(0, 100))
-    const categories = await db.category.findMany({
+    const categories = await (await getDb()).category.findMany({
       where: { active: true },
       select: { slug: true, updatedAt: true, parentId: true },
     })

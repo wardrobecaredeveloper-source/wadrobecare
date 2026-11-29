@@ -11,7 +11,6 @@
  */
 import { NextRequest } from 'next/server'
 import ZAI from 'z-ai-web-dev-sdk'
-import { db } from '@/lib/db'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -28,16 +27,16 @@ async function buildSystemPrompt(): Promise<string> {
 
   try {
     ;[categoryCount, productCount] = await Promise.all([
-      db.category.count(),
-      db.product.count({ where: { published: true } }),
+      (await getDb()).category.count(),
+      (await getDb()).product.count({ where: { published: true } }),
     ])
     ;[topCats, sampleProducts] = await Promise.all([
-      db.category.findMany({
+      (await getDb()).category.findMany({
         take: 12,
         orderBy: { order: 'desc' },
         select: { name: true, slug: true },
       }),
-      db.product.findMany({
+      (await getDb()).product.findMany({
         take: 6,
         where: { published: true },
         orderBy: { createdAt: 'desc' },

@@ -24,12 +24,12 @@ export default async function SeoSitemapPage() {
   // Categories — try with new columns, fall back without
   let categories: any[] = []
   try {
-    categories = await db.category.findMany({
+    categories = await (await getDb()).category.findMany({
       where: { active: true },
       select: { id: true, name: true, slug: true, parentId: true, noindex: true, inSitemap: true },
     })
   } catch {
-    categories = await db.category.findMany({
+    categories = await (await getDb()).category.findMany({
       where: { active: true },
       select: { id: true, name: true, slug: true, parentId: true },
     })
@@ -38,12 +38,12 @@ export default async function SeoSitemapPage() {
   // Products — try with new columns, fall back without
   let products: any[] = []
   try {
-    products = await db.product.findMany({
+    products = await (await getDb()).product.findMany({
       where: { published: true, status: 'ACTIVE' },
       select: { id: true, name: true, slug: true, noindex: true, inSitemap: true },
     })
   } catch {
-    products = await db.product.findMany({
+    products = await (await getDb()).product.findMany({
       where: { published: true, status: 'ACTIVE' },
       select: { id: true, name: true, slug: true },
     })
@@ -52,7 +52,7 @@ export default async function SeoSitemapPage() {
   // Overrides — try, fall back to empty list if table doesn't exist
   let overrides: any[] = []
   try {
-    overrides = await db.seoOverride.findMany({
+    overrides = await (await getDb()).seoOverride.findMany({
       select: { route: true, contentType: true, name: true, noindex: true, inSitemap: true },
     })
   } catch {
@@ -62,7 +62,7 @@ export default async function SeoSitemapPage() {
   // SeoAuditLog — may not exist if migration hasn't been applied
   let lastAudit: { createdAt: Date } | null = null
   try {
-    lastAudit = await db.seoAuditLog.findFirst({
+    lastAudit = await (await getDb()).seoAuditLog.findFirst({
       where: { entityType: 'sitemap', fieldName: '_regenerate' },
       orderBy: { createdAt: 'desc' },
       select: { createdAt: true },

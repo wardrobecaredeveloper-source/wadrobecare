@@ -22,7 +22,7 @@ export default async function EditCategoryPage({
   const { id } = await params
 
   const [category, parents] = await Promise.all([
-    db.category.findUnique({
+    (await getDb()).category.findUnique({
       where: { id },
       select: {
         id: true, name: true, slug: true, description: true, parentId: true,
@@ -30,7 +30,7 @@ export default async function EditCategoryPage({
         seoTitle: true, seoDescription: true, seoKeywords: true,
       },
     }),
-    db.category.findMany({
+    (await getDb()).category.findMany({
       where: { parentId: null, NOT: { id } },
       orderBy: { name: 'asc' },
       select: { id: true, name: true, slug: true },

@@ -23,7 +23,6 @@
  * The URL is: https://your-domain.com/api/webhooks/paystack
  */
 import { NextResponse } from 'next/server'
-import { db } from '@/lib/db'
 import { verifyPaystackSignature } from '@/lib/paystack/server'
 import { auditLog } from '@/lib/audit'
 import {
@@ -54,14 +53,14 @@ export async function POST(req: Request) {
     const provider = 'paystack'
 
     // 2. Idempotency — store the webhook reference
-    const existing = await db.webhookEvent.findUnique({ where: { reference } }).catch(() => null)
+    const existing = await (await getDb()).webhookEvent.findUnique({ where: { reference } }).catch(() => null)
     if (existing?.processed) {
       return NextResponse.json({ status: 'already processed' })
     }
     if (existing) {
       // Already stored but not processed — continue processing
     } else {
-      await db.webhookEvent.create({
+      await (await getDb()).webhookEvent.create({
         data: {
           provider,
           eventType,
@@ -97,7 +96,7 @@ export async function POST(req: Request) {
     }
 
     // 4. Mark processed
-    await db.webhookEvent.updateMany({
+    await (await getDb()).webhookEvent.updateMany({
       where: { reference },
       data: { processed: true, processedAt: new Date() },
     }).catch(() => {/* ignore */})
@@ -136,7 +135,7 @@ async function handleChargeSuccess(data: any) {
   }
 
   // ── Order path (existing) ───────────────────────────────────────────
-  const payment = await db.payment.findUnique({
+  const payment = await (await getDb()).payment.findUnique({
     where: { reference },
     include: { order: { include: { items: true } } },
   })
@@ -212,7 +211,7 @@ async function handleChargeSuccess(data: any) {
   // Safe to send here without extra dedup: duplicate charge.success events
   // return early above (payment.verified check), so this runs exactly once.
   try {
-    const receiptSettings = await db.adminSettings.findUnique({ where: { id: 'singleton' } })
+    const receiptSettings = await (await getDb()).adminSettings.findUnique({ where: { id: 'singleton' } })
     await sendPaymentReceipt(
       payment.order as unknown as EmailOrder,
       payment.order.items as unknown as EmailOrderItem[],
@@ -255,14 +254,14 @@ async function handleRefundProcessed(data: any) {
   const refundReference: string = data.refund_reference
   if (!refundReference) return
 
-  const refund = await db.refund.findUnique({
+  const refund = await (await getDb()).refund.findUnique({
     where: { reference: refundReference },
     include: { order: true },
   })
   if (!refund) return
   if (refund.status === 'SUCCESS') return
 
-  await db.refund.update({
+  await (await getDb()).refund.update({
     where: { id: refund.id },
     data: {
       status: 'SUCCESS',
@@ -288,13 +287,13 @@ async function handleRefundFailed(data: any) {
   const refundReference: string = data.refund_reference
   if (!refundReference) return
 
-  const refund = await db.refund.findUnique({
+  const refund = await (await getDb()).refund.findUnique({
     where: { reference: refundReference },
     include: { order: true },
   })
   if (!refund) return
 
-  await db.refund.update({
+  await (await getDb()).refund.update({
     where: { id: refund.id },
     data: {
       status: 'FAILED',
@@ -320,12 +319,12 @@ async function createSystemNotificationsSafe(input: {
   link?: string
 }) {
   try {
-    const staff = await db.user.findMany({
+    const staff = await (await getDb()).user.findMany({
       where: { role: { not: 'CUSTOMER' }, active: true },
       select: { id: true },
     })
     if (staff.length === 0) return
-    await db.notification.createMany({
+    await (await getDb()).notification.createMany({
       data: staff.map((s) => ({
         recipientId: s.id,
         type: input.type,
@@ -353,7 +352,7 @@ function cryptoRandom() {
  * template path used for orders.
  */
 async function handleConsultationChargeSuccess(reference: string, data: any) {
-  const booking = await db.consultationBooking.findUnique({
+  const booking = await (await getDb()).consultationBooking.findUnique({
     where: { paymentReference: reference },
     select: { id: true, bookingNumber: true, status: true, amountPaid: true, slotDate: true, slotTime: true },
   })
@@ -374,7 +373,7 @@ async function handleConsultationChargeSuccess(reference: string, data: any) {
   // If hold was never set or already expired, we still mark PAID — the
   // money came through, so the slot is theirs regardless.
   try {
-    await db.consultationBooking.update({
+    await (await getDb()).consultationBooking.update({
       where: { id: booking.id },
       data: {
         status: 'PAID',

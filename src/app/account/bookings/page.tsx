@@ -4,7 +4,6 @@ import { Navbar } from '@/components/layout/navbar'
 import { Footer } from '@/components/layout/footer'
 import { AccountShell } from '@/components/account/account-shell'
 import { requireUser } from '@/lib/session'
-import { db } from '@/lib/db'
 import { ArrowRight, CalendarCheck, AlertCircle } from 'lucide-react'
 
 export const dynamic = 'force-dynamic'
@@ -40,7 +39,7 @@ const STATUS_TONE: Record<string, string> = {
 export default async function BookingsPage() {
   const user = await requireUser()
 
-  const bookings = await db.consultationBooking.findMany({
+  const bookings = await (await getDb()).consultationBooking.findMany({
     where: {
       userId: user.id,
       status: { not: 'HELD' },

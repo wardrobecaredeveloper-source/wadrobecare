@@ -50,7 +50,7 @@ export default async function AdminReviewsPage({
     }
   })()
 
-  const reviews = await db.review.findMany({
+  const reviews = await (await getDb()).review.findMany({
     where,
     include: {
       product: { select: { id: true, name: true, slug: true } },
@@ -60,7 +60,7 @@ export default async function AdminReviewsPage({
     take: 200,
   })
 
-  const counts = await db.review.groupBy({
+  const counts = await (await getDb()).review.groupBy({
     by: ['published', 'verified', 'rejected'],
     _count: true,
   })

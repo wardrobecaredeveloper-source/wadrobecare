@@ -22,7 +22,7 @@ export default async function SaleResultsPage({ params }: { params: Params }) {
   const perms = await getMyPermissionCodes()
   const { id } = await params
 
-  const sale = await db.sale.findUnique({
+  const sale = await (await getDb()).sale.findUnique({
     where: { id },
     include: {
       items: {
@@ -53,7 +53,7 @@ export default async function SaleResultsPage({ params }: { params: Params }) {
   const saleStart = sale.startsAt
   const saleEnd = sale.endedAt ?? sale.endsAt ?? new Date()
 
-  const orderItems = await db.orderItem.findMany({
+  const orderItems = await (await getDb()).orderItem.findMany({
     where: {
       createdAt: { gte: saleStart, lte: saleEnd },
       productId: { in: sale.items.map((i) => i.productId) },
