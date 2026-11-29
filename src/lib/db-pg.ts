@@ -52,27 +52,36 @@ async function getPool(): Promise<Pool> {
     throw new Error('[db-pg] No connection string available (no Hyperdrive binding, no DATABASE_URL)')
   }
 
-  // Reuse cached pool ONLY if the connection string hasn't changed.
-  // Hyperdrive rotates the token in the connection string per request,
-  // so a cached pool with an old string will fail to connect.
+  // On Workers: create a fresh pool per request. Hyperdrive pools the real
+  // TCP connections at the edge, so creating a new pg.Pool is cheap.
+  // Caching the pool across requests causes stale connection string issues
+  // (Hyperdrive rotates the token per request).
+  if (isCloudflareWorkers()) {
+    const pgMod: typeof import('pg') = await import('pg')
+    return new pgMod.Pool({
+      connectionString,
+      max: 1,
+      idleTimeoutMillis: 10000,
+      connectionTimeoutMillis: 10000,
+    })
+  }
+
+  // On Node/Vercel: cache the pool (connection string is stable).
   if (globalForPg.__pgPool && globalForPg.__pgConnStr === connectionString) {
     return globalForPg.__pgPool
   }
 
-  // Connection string changed (or first call) — create a new pool.
-  // Close the old pool if it exists.
   if (globalForPg.__pgPool) {
     try { await globalForPg.__pgPool.end() } catch {}
   }
 
   const pgMod: typeof import('pg') = await import('pg')
-  const config: PoolConfig = {
+  const pool = new pgMod.Pool({
     connectionString,
-    max: 3,
+    max: 5,
     idleTimeoutMillis: 30000,
     connectionTimeoutMillis: 10000,
-  }
-  const pool = new pgMod.Pool(config)
+  })
   globalForPg.__pgPool = pool
   globalForPg.__pgConnStr = connectionString
   return pool
