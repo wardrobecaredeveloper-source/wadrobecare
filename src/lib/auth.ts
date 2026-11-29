@@ -15,9 +15,8 @@ const CredentialsProvider = (
     ? (CredentialsProviderModule as any).default
     : (CredentialsProviderModule as any).default?.default
 ) as typeof import('next-auth/providers/credentials').default
-import { PrismaAdapter } from '@next-auth/prisma-adapter'
 import bcrypt from 'bcryptjs'
-import { db } from '@/lib/db'
+import { queryOne, query } from '@/lib/db-pg'
 import { rateLimit } from '@/lib/rate-limit'
 import { authSecret } from '@/lib/auth-fallback-secret'
 
@@ -26,7 +25,7 @@ import { authSecret } from '@/lib/auth-fallback-secret'
 // (this file pulls in Prisma, which cannot run in the Edge runtime).
 
 export const authOptions: NextAuthOptions = {
-  adapter: PrismaAdapter(db),
+  adapter: undefined as any, // JWT strategy — no adapter needed
   session: { strategy: 'jwt' },
   pages: {
     signIn: '/account/login',
@@ -57,19 +56,16 @@ export const authOptions: NextAuthOptions = {
           return null
         }
 
-        const user = await db.user.findUnique({
-          where: { email },
-        })
+        const user = await queryOne(
+          `SELECT id, email, "passwordHash", name, role, active FROM "User" WHERE email = $1`,
+          [email],
+        ) as any
         if (!user || !user.passwordHash) return null
-        // Defensive: inactive accounts cannot sign in.
         if (user.active === false) return null
         const ok = await bcrypt.compare(credentials.password, user.passwordHash)
         if (!ok) return null
-        // Stamp lastLoginAt so the dashboard can show the most recent login.
-        await db.user.update({
-          where: { id: user.id },
-          data: { lastLoginAt: new Date() },
-        }).catch(() => { /* non-fatal */ })
+        // Stamp lastLoginAt (non-fatal if it fails)
+        try { await query('UPDATE "User" SET "lastLoginAt" = NOW() WHERE id = $1', [user.id]) } catch {}
         return {
           id: user.id,
           email: user.email,
