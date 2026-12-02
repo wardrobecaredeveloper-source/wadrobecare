@@ -19,6 +19,7 @@ import { inForce, effectiveStatus, findConflicts } from '@/lib/deals/status'
 import { salePrice, itemPct, discountPercent } from '@/lib/deals/pricing'
 import { saleFor, currentPrice as dealCurrentPrice, repriceLine } from '@/lib/deals/reprice'
 import { DEFAULT_SETTINGS, type Sale, type SaleItem, type SaleProduct, type DealSettings } from '@/lib/deals/types'
+import { query, queryOne } from '@/lib/db-pg'
 
 export { salePrice, itemPct, discountPercent, inForce, effectiveStatus, findConflicts, repriceLine, DEFAULT_SETTINGS }
 export type { Sale, SaleItem, SaleProduct, DealSettings }
@@ -86,23 +87,7 @@ async function getActiveSales(): Promise<CachedSale[]> {
 
   const now = new Date()
   try {
-    const sales = await (await getDb()).sale.findMany({
-      where: {
-        status: { in: ['SCHEDULED', 'LIVE'] },
-        startsAt: { lte: now },
-        OR: [
-          { endsAt: null }, // clearance — no end
-          { endsAt: { gte: now } },
-        ],
-      },
-      include: {
-        items: {
-          include: {
-            product: { select: { price: true, salePrice: true } },
-          },
-        },
-      },
-    })
+    const scheduled = await query("SELECT * FROM \"Sale\" WHERE status = $1", ["SCHEDULED"])
 
     const cached: CachedSale[] = sales.map((sale) => ({
       saleId: sale.id,
@@ -314,18 +299,10 @@ export async function isProductInActiveOrScheduledSale(productId: string, exclud
 
   // Also check scheduled (not yet live) sales
   try {
-    const scheduled = await (await getDb()).sale.findMany({
-      where: {
-        status: 'SCHEDULED',
-        startsAt: { gt: new Date() },
-      },
-      select: { id: true },
-    })
+    const scheduled = await query("SELECT * FROM \"Sale\" WHERE status = $1", ["SCHEDULED"])
     if (scheduled.length === 0) return false
     const saleIds = scheduled.map((s) => s.id)
-    const count = await (await getDb()).saleItem.count({
-      where: { productId, saleId: { in: saleIds, not: excludeSaleId } },
-    })
+    const count = await queryOne('SELECT COUNT(*) as c FROM "SaleItem"')
     return count > 0
   } catch {
     return false

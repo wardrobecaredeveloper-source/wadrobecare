@@ -8,6 +8,7 @@
  */
 
 import { SERVICES } from '@/lib/services-data'
+import { query, queryOne } from '@/lib/db-pg'
 
 // ============================================================
 // CONTENT TYPES
@@ -138,14 +139,14 @@ export async function buildDuplicateMaps(): Promise<{ titles: Record<string, num
   }
 
   // Categories — uses pre-existing columns only (safe before/after migration)
-  const cats = await (await getDb()).category.findMany({ select: { seoTitle: true, seoDescription: true, name: true } })
+  const cats = await query('SELECT * FROM "Category"')
   for (const c of cats) {
     bump(titles, c.seoTitle || c.name)
     bump(descs, c.seoDescription || '')
   }
 
   // Products — uses pre-existing columns only
-  const products = await (await getDb()).product.findMany({ select: { seoTitle: true, seoDescription: true, name: true } })
+  const products = await query('SELECT * FROM "Product"')
   for (const p of products) {
     bump(titles, p.seoTitle || p.name)
     bump(descs, p.seoDescription || '')
@@ -159,7 +160,7 @@ export async function buildDuplicateMaps(): Promise<{ titles: Record<string, num
 
   // Static page overrides — SeoOverride table may not exist if migration not applied yet
   try {
-    const overrides = await (await getDb()).seoOverride.findMany({ select: { seoTitle: true, seoDescription: true, name: true } })
+    const overrides = await query('SELECT * FROM "SeoOverride"')
     for (const o of overrides) {
       bump(titles, o.seoTitle || o.name)
       bump(descs, o.seoDescription || '')
@@ -415,7 +416,7 @@ export function fillTemplate(template: string, name: string): string {
  * if none is stored in the DB.
  */
 export async function getTemplate(contentType: SeoContentType) {
-  const stored = await (await getDb()).seoTemplate.findUnique({ where: { contentType } })
+  const stored = await queryOne('SELECT * FROM "SeoTemplate" LIMIT 1')
   const def = DEFAULT_TEMPLATES[contentType]
   return {
     contentType,
@@ -431,7 +432,7 @@ export async function getTemplate(contentType: SeoContentType) {
  */
 export async function getAllTemplates() {
   const types: SeoContentType[] = ['category', 'product', 'service', 'page']
-  const stored = await (await getDb()).seoTemplate.findMany()
+  const stored = await query('SELECT * FROM "SeoTemplate"')
   const byType = new Map(stored.map((t) => [t.contentType, t]))
   return types.map((type) => {
     const s = byType.get(type)
@@ -458,7 +459,7 @@ export async function getAllTemplates() {
  */
 export async function getSeoOverride(route: string) {
   try {
-    return await (await getDb()).seoOverride.findUnique({ where: { route } })
+    return await queryOne('SELECT * FROM "SeoOverride" LIMIT 1')
   } catch (e: any) {
     // SeoOverride table doesn't exist yet (migration not applied) — treat as no override
     console.warn('[seo] getSeoOverride failed (table may not exist):', e?.message?.slice(0, 100))
@@ -475,7 +476,5 @@ export async function getSeoOverride(route: string) {
 export async function getOrCreateSeoOverride(route: string, contentType: 'page' | 'service', name: string) {
   const existing = await getSeoOverride(route)
   if (existing) return existing
-  return (await getDb()).seoOverride.create({
-    data: { route, contentType, name },
-  })
+  return queryOne(`INSERT INTO "SeoOverride" (route, "contentType", name) VALUES ($1, $2, $3) RETURNING *`, [route, contentType, name])
 }

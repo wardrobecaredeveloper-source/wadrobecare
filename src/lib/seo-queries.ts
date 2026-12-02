@@ -16,13 +16,7 @@
  */
 
 import { SERVICES } from '@/lib/services-data'
-import {
-  categoryToRecord,
-  productToRecord,
-  serviceToRecord,
-  pageOverrideToRecord,
-  type SeoPageRecord,
-} from '@/lib/seo'
+import { query, queryOne } from '@/lib/db-pg'
 
 export type SeoPageRow = SeoPageRecord & { score: number }
 
@@ -79,24 +73,11 @@ type OverrideRow = {
 async function fetchCategories(): Promise<CategoryRow[]> {
   try {
     // Try with the new SEO columns
-    return await (await getDb()).category.findMany({
-      select: {
-        id: true, name: true, slug: true, description: true, parentId: true,
-        parent: { select: { name: true } },
-        seoTitle: true, seoDescription: true, seoH1: true, seoIntroText: true,
-        seoOgImage: true, noindex: true, inSitemap: true, active: true,
-      },
-    }) as CategoryRow[]
+    return await query('SELECT * FROM "Category"') as CategoryRow[]
   } catch (e: any) {
     // Migration not applied — fall back to pre-existing columns
     console.warn('[seo-queries] new Category columns missing, using fallback:', e?.message?.slice(0, 100))
-    const rows = await (await getDb()).category.findMany({
-      select: {
-        id: true, name: true, slug: true, description: true, parentId: true,
-        parent: { select: { name: true } },
-        seoTitle: true, seoDescription: true, active: true,
-      },
-    }) as any[]
+    const rows = await query('SELECT * FROM "Category"') as any[]
     // Apply defaults for the new columns
     return rows.map((r) => ({
       ...r,
@@ -111,24 +92,10 @@ async function fetchCategories(): Promise<CategoryRow[]> {
 
 async function fetchProducts(): Promise<ProductRow[]> {
   try {
-    return await (await getDb()).product.findMany({
-      select: {
-        id: true, name: true, slug: true, description: true,
-        seoTitle: true, seoDescription: true, seoH1: true, ogImage: true,
-        noindex: true, inSitemap: true, published: true, status: true,
-        images: { select: { altText: true, url: true, position: true }, orderBy: { position: 'asc' } },
-      },
-    }) as ProductRow[]
+    return await query('SELECT * FROM "Product"') as ProductRow[]
   } catch (e: any) {
     console.warn('[seo-queries] new Product columns missing, using fallback:', e?.message?.slice(0, 100))
-    const rows = await (await getDb()).product.findMany({
-      select: {
-        id: true, name: true, slug: true, description: true,
-        seoTitle: true, seoDescription: true, ogImage: true,
-        published: true, status: true,
-        images: { select: { altText: true, url: true, position: true }, orderBy: { position: 'asc' } },
-      },
-    }) as any[]
+    const rows = await query('SELECT * FROM "Product"') as any[]
     return rows.map((r) => ({
       ...r,
       seoH1: null,
@@ -140,7 +107,7 @@ async function fetchProducts(): Promise<ProductRow[]> {
 
 async function fetchOverrides(): Promise<OverrideRow> {
   try {
-    return await (await getDb()).seoOverride.findMany() as OverrideRow
+    return await query('SELECT * FROM "SeoOverride"') as OverrideRow
   } catch (e: any) {
     console.warn('[seo-queries] SeoOverride table missing, using empty list:', e?.message?.slice(0, 100))
     return []
@@ -323,25 +290,10 @@ export async function getSeoRecordForEdit(type: string, id: string): Promise<Seo
   if (type === 'category') {
     let c: CategoryRow | null = null
     try {
-      c = await (await getDb()).category.findUnique({
-        where: { id },
-        select: {
-          id: true, name: true, slug: true, description: true, parentId: true,
-          parent: { select: { name: true } },
-          seoTitle: true, seoDescription: true, seoH1: true, seoIntroText: true,
-          seoOgImage: true, noindex: true, inSitemap: true, active: true,
-        },
-      }) as CategoryRow | null
+      c = await queryOne('SELECT * FROM "Category" LIMIT 1') as CategoryRow | null
     } catch (e: any) {
       console.warn('[seo-queries] falling back to legacy category fetch:', e?.message?.slice(0, 100))
-      const r = await (await getDb()).category.findUnique({
-        where: { id },
-        select: {
-          id: true, name: true, slug: true, description: true, parentId: true,
-          parent: { select: { name: true } },
-          seoTitle: true, seoDescription: true, active: true,
-        },
-      }) as any
+      const r = await queryOne('SELECT * FROM "Category" LIMIT 1') as any
       c = r ? { ...r, seoH1: null, seoIntroText: null, seoOgImage: null, noindex: false, inSitemap: true } : null
     }
     return c ? categoryToRecord(c) : null
@@ -349,26 +301,10 @@ export async function getSeoRecordForEdit(type: string, id: string): Promise<Seo
   if (type === 'product') {
     let p: ProductRow | null = null
     try {
-      p = await (await getDb()).product.findUnique({
-        where: { id },
-        select: {
-          id: true, name: true, slug: true, description: true,
-          seoTitle: true, seoDescription: true, seoH1: true, ogImage: true,
-          noindex: true, inSitemap: true, published: true, status: true,
-          images: { select: { id: true, altText: true, url: true, position: true }, orderBy: { position: 'asc' } },
-        },
-      }) as ProductRow | null
+      p = await queryOne('SELECT * FROM "Product" LIMIT 1') as ProductRow | null
     } catch (e: any) {
       console.warn('[seo-queries] falling back to legacy product fetch:', e?.message?.slice(0, 100))
-      const r = await (await getDb()).product.findUnique({
-        where: { id },
-        select: {
-          id: true, name: true, slug: true, description: true,
-          seoTitle: true, seoDescription: true, ogImage: true,
-          published: true, status: true,
-          images: { select: { id: true, altText: true, url: true, position: true }, orderBy: { position: 'asc' } },
-        },
-      }) as any
+      const r = await queryOne('SELECT * FROM "Product" LIMIT 1') as any
       p = r ? { ...r, seoH1: null, noindex: false, inSitemap: true } : null
     }
     return p ? productToRecord(p) : null
@@ -376,7 +312,7 @@ export async function getSeoRecordForEdit(type: string, id: string): Promise<Seo
   if (type === 'service' || type === 'page') {
     let ov: OverrideRow[number] | null = null
     try {
-      ov = await (await getDb()).seoOverride.findUnique({ where: { route: id } }) as OverrideRow[number] | null
+      ov = await queryOne('SELECT * FROM "SeoOverride" LIMIT 1') as OverrideRow[number] | null
     } catch (e: any) {
       console.warn('[seo-queries] SeoOverride table missing, treating as no override:', e?.message?.slice(0, 100))
       ov = null
