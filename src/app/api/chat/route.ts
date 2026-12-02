@@ -1,3 +1,4 @@
+import { getDb } from '@/lib/db-lazy'
 /**
  * POST /api/chat
  * Streaming chat endpoint backed by z-ai-web-dev-sdk.

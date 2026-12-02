@@ -1,3 +1,4 @@
+import { getDb } from '@/lib/db-lazy'
 import { verifyPayment } from '@/actions/store'
 import { redirect } from 'next/navigation'
 import Link from 'next/link'

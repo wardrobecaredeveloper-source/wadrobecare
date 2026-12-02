@@ -1,3 +1,4 @@
+import { getDb } from '@/lib/db-lazy'
 /**
  * Paystack webhook endpoint.
  *

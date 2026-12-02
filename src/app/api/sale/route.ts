@@ -1,3 +1,4 @@
+import { getDb } from '@/lib/db-lazy'
 /**
  * Public sale data API — used by the shop page to show sale products.
  *

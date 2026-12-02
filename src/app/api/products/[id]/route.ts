@@ -1,3 +1,4 @@
+import { getDb } from '@/lib/db-lazy'
 import { NextRequest, NextResponse } from 'next/server'
 import { PRODUCT_SELECT_BASE, CATEGORY_SELECT_BASE } from '@/lib/queries'
 

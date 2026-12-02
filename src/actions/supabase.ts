@@ -1,3 +1,4 @@
+import { getDb } from '@/lib/db-lazy'
 'use server'
 
 import { revalidatePath } from 'next/cache'

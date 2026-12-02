@@ -1,3 +1,4 @@
+import { getDb } from '@/lib/db-lazy'
 import type { Metadata } from 'next'
 import Link from 'next/link'
 import { Navbar } from '@/components/layout/navbar'

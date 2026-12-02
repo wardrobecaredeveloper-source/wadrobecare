@@ -1,3 +1,4 @@
+import { getDb } from '@/lib/db-lazy'
 import Link from 'next/link'
 import { formatNGN, whatsappLink } from '@/lib/format'
 

@@ -1,3 +1,4 @@
+import { getDb } from '@/lib/db-lazy'
 /**
  * Redirect lookup API — used by the middleware to find DB-configured
  * redirects without importing Prisma in the middleware runtime.
