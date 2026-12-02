@@ -22,7 +22,7 @@ import { auditLog, diffChangedFields, describeChanges } from '@/lib/audit'
 import { z } from 'zod'
 import { revalidatePath } from 'next/cache'
 import { slugify } from '@/lib/format'
-import { Role } from '@prisma/client'
+type Role = string
 import { randomUUID } from 'crypto'
 import type { SearchResult } from '@/lib/admin-search'
 

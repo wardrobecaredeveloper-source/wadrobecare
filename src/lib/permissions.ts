@@ -12,7 +12,7 @@
  * for super-admin-only operations) as their FIRST line.
  */
 import { redirect } from 'next/navigation'
-import { Role } from '@prisma/client'
+type Role = string
 import { getCurrentStaffUser } from '@/lib/session'
 
 // ============================================================

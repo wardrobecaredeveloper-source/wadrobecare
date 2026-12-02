@@ -25,7 +25,9 @@ import { requireStaffWithPermission } from '@/lib/permissions'
 import { auditLog } from '@/lib/audit'
 import { z } from 'zod'
 import { revalidatePath } from 'next/cache'
-import type { PSItemDecision, PSItemType } from '@prisma/client'
+// import type { PSItemDecision, PSItemType } from '@prisma/client'
+type PSItemDecision = any
+type PSItemType = any
 
 // ============================================================
 // Helpers

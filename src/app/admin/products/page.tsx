@@ -1,4 +1,4 @@
-import type { ProductStatus } from '@prisma/client'
+type ProductStatus = string
 import Link from 'next/link'
 import { Plus, Search } from 'lucide-react'
 import { requireAdmin } from '@/lib/session'
