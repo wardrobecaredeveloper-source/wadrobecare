@@ -1,5 +1,5 @@
-import type { OrderStatus } from '@prisma/client'
-import type { Prisma } from '@prisma/client'
+// import type { OrderStatus } from '@prisma/client'
+// import type { Prisma } from '@prisma/client'
 import { query, queryOne, num, numOrNull } from '@/lib/db-pg'
 
 // Lazy Prisma import — only loads the 200KB Prisma runtime module when
@@ -88,7 +88,7 @@ export const PRODUCT_SELECT_BASE = {
   updatedAt: true,
 } as const
 
-export type ProductWithRelations = Prisma.ProductGetPayload<{
+export type ProductWithRelations = any
   include: {
     images: true
     variants: true
