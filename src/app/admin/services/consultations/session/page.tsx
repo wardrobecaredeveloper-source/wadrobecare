@@ -28,7 +28,7 @@ export default async function AdminConsultationSessionPage({
   const sessions = await query('SELECT * FROM "ConsultationBooking')
 
   // Fees (for extra-time billing).
-  const settings = await queryOne('SELECT * FROM "ConsultationServiceSetting" WHERE id = 'singleton'')
+  const settings = await queryOne(`SELECT * FROM "ConsultationServiceSetting" WHERE id = 'singleton'`)
   const fees = {
     baseFee: settings?.baseFee ?? 45000,
     extraHourFee: settings?.extraHourFee ?? 10000,

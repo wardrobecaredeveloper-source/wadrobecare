@@ -18,14 +18,11 @@ import {
 } from '@/components/ui/table'
 import { CouponActions } from '@/components/admin/coupon-actions'
 import { formatDate, formatNGN } from '@/lib/format'
-
 export const dynamic = 'force-dynamic'
-
 export const metadata = {
   title: 'Coupons',
   robots: { index: false, follow: false },
 }
-
 export default async function AdminCouponsPage({
   searchParams,
 }: {
@@ -34,17 +31,8 @@ export default async function AdminCouponsPage({
   const admin = await requireAdmin()
   const perms = await getMyPermissionCodes()
   const { q } = await searchParams
-
-  const coupons = await (await getDb()).coupon.findMany({
-    where: q ? { code: { contains: q.toUpperCase() } } : undefined,
-    orderBy: { createdAt: 'desc' },
-    take: 200,
-  })
-
-  const now = new Date()
-  const activeCount = coupons.filter((c) => c.active && (!c.endsAt || new Date(c.endsAt) > now) && (!c.startsAt || new Date(c.startsAt) <= now)).length
+  const coupons = await query('SELECT * FROM "Coupon"')
   const expiredCount = coupons.filter((c) => c.endsAt && new Date(c.endsAt) <= now).length
-
   return (
     <AdminLayout
       title="Coupons"
@@ -77,7 +65,6 @@ export default async function AdminCouponsPage({
             </Button>
           )}
         </form>
-
         <Card>
           <CardContent className="p-0">
             <Table>

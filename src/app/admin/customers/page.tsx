@@ -33,17 +33,7 @@ export default async function AdminCustomersPage({
   const perms = await getMyPermissionCodes()
   const { q } = await searchParams
 
-  const customers = await query('SELECT * FROM "User'),
-    },
-    orderBy: { createdAt: 'desc' },
-    include: {
-      orders: {
-        where: { status: { notIn: ['CANCELLED'] } },
-        select: { total: true, createdAt: true, orderNumber: true },
-      },
-    },
-    take: 500,
-  })
+  const customers = await query('SELECT * FROM "User')
 
   const myNotifications = await query('SELECT id, type, title, body, link, read, "createdAt" FROM "Notification" WHERE "recipientId" = $1 ORDER BY "createdAt" DESC LIMIT 20', [admin]);
   const notifs = myNotifications.map((n) => ({

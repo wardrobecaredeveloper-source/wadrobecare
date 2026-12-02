@@ -12,7 +12,7 @@ export default async function AdminPSFeesPage() {
   await requireStaffWithPermission('service.enquiry.manage')
   const perms = await getMyPermissionCodes()
 
-  const settings = await queryOne('SELECT * FROM "PSServiceSetting" WHERE id = 'singleton'')
+  const settings = await queryOne(`SELECT * FROM "PSServiceSetting" WHERE id = 'singleton'`)
   const zones = await query('SELECT * FROM "PSDeliveryZone" ORDER BY "zone" ASC')
   const codes = await query('SELECT * FROM "PSPromoCode" ORDER BY "createdAt" DESC')
 

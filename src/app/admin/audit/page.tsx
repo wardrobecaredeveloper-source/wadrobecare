@@ -43,20 +43,7 @@ export default async function AdminAuditPage({
   const perms = await getMyPermissionCodes()
   const { action, entityType, actorId } = await searchParams
 
-  const logs = await query('SELECT * FROM "AuditLog'),
-      ...(entityType ? { entityType } : {}),
-      ...(actorId ? { actorId } : {}),
-    },
-    include: {
-      actor: { select: { name: true, email: true, role: true } },
-    },
-    orderBy: { createdAt: 'desc' },
-    take: 200,
-  })
-
-  // Distinct values for filters
-  const distinctActions = await query('SELECT * FROM "AuditLog')
-  const distinctEntities = await query('SELECT * FROM "AuditLog')
+  const logs = await query('SELECT * FROM "AuditLog')
 
   return (
     <AdminLayout

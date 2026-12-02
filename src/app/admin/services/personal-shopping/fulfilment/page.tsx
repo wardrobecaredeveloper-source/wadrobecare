@@ -28,7 +28,7 @@ export default async function AdminPSFulfilmentPage({ searchParams }: { searchPa
   const eventsByRequest = new Map<string, typeof allEvents>()
   allEvents.forEach((e) => { if (!eventsByRequest.has(e.requestId)) eventsByRequest.set(e.requestId, []); if ((eventsByRequest.get(e.requestId)?.length ?? 0) < 6) eventsByRequest.get(e.requestId)!.push(e) })
 
-  const settings = await queryOne('SELECT * FROM "PSServiceSetting" WHERE id = 'singleton'')
+  const settings = await queryOne(`SELECT * FROM "PSServiceSetting" WHERE id = 'singleton'`)
 
   return (
     <AdminLayout title="Fulfilment" description="Dispatch deliveries and run in-person fittings." permissions={perms}>

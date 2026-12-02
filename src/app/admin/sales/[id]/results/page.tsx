@@ -33,20 +33,7 @@ export default async function SaleResultsPage({ params }: { params: Params }) {
   const saleStart = sale.startsAt
   const saleEnd = sale.endedAt ?? sale.endsAt ?? new Date()
 
-  const orderItems = await (await getDb()).orderItem.findMany({
-    where: {
-      createdAt: { gte: saleStart, lte: saleEnd },
-      productId: { in: sale.items.map((i) => i.productId) },
-    },
-    select: {
-      productId: true,
-      productName: true,
-      unitPrice: true,
-      quantity: true,
-      totalPrice: true,
-      createdAt: true,
-    },
-  })
+  const orderItems = await query('SELECT * FROM "OrderItem"')
 
   // Aggregate per product
   const productPerf = new Map<string, { unitsSold: number; revenue: number }>()

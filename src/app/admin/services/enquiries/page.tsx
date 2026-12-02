@@ -45,12 +45,7 @@ export default async function AdminServiceEnquiriesPage({
   const statusFilter = typeof sp.status === 'string' ? sp.status : undefined
   const serviceFilter = typeof sp.service === 'string' ? sp.service : undefined
 
-  const enquiries = await query('SELECT * FROM "ServiceEnquiry'),
-      ...(serviceFilter ? { serviceSlug: serviceFilter } : {}),
-    },
-    orderBy: { createdAt: 'desc' },
-    take: 200,
-  })
+  const enquiries = await query('SELECT * FROM "ServiceEnquiry')
 
   // Stats
   const stats = {

@@ -17,7 +17,7 @@ export default async function AdminConsultationFeesPage() {
   const perms = await getMyPermissionCodes()
 
   // Current fees (singleton)
-  const settings = await queryOne('SELECT * FROM "ConsultationServiceSetting" WHERE id = 'singleton'')
+  const settings = await queryOne(`SELECT * FROM "ConsultationServiceSetting" WHERE id = 'singleton'`)
   const fees = {
     baseFee: settings?.baseFee ?? 45000,
     extraHourFee: settings?.extraHourFee ?? 10000,
