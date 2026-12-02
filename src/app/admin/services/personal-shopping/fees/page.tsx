@@ -12,9 +12,9 @@ export default async function AdminPSFeesPage() {
   await requireStaffWithPermission('service.enquiry.manage')
   const perms = await getMyPermissionCodes()
 
-  const settings = await (await getDb()).pSServiceSetting.findUnique({ where: { id: 'singleton' } })
-  const zones = await (await getDb()).pSDeliveryZone.findMany({ orderBy: { zone: 'asc' } })
-  const codes = await (await getDb()).pSPromoCode.findMany({ orderBy: { createdAt: 'desc' } })
+  const settings = await queryOne('SELECT * FROM "PSServiceSetting" WHERE id = 'singleton'')
+  const zones = await query('SELECT * FROM "PSDeliveryZone" ORDER BY "zone" ASC')
+  const codes = await query('SELECT * FROM "PSPromoCode" ORDER BY "createdAt" DESC')
 
   return (
     <AdminLayout title="Personal Shopping Fees & Discounts" description="Sourcing fees, delivery fees and promo codes." permissions={perms}>

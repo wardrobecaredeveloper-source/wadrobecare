@@ -62,30 +62,12 @@ export default async function AdminProductsPage({
   }
 
   const [products, totalCount] = await Promise.all([
-    (await getDb()).product.findMany({
-      where,
-      orderBy: { createdAt: 'desc' },
-      skip,
-      take: PAGE_SIZE,
-      select: {
-        ...PRODUCT_SELECT_BASE,
-        images: { orderBy: { position: 'asc' }, take: 1, select: { id: true, url: true, altText: true, position: true, productId: true } },
-        variants: { select: { stock: true, lowStockThreshold: true } },
-        category: { select: CATEGORY_SELECT_WITH_PARENT },
-      },
-    }),
-    (await getDb()).product.count({ where }),
+    query('SELECT * FROM "Product'),
+    queryOne('SELECT COUNT(*) as c FROM "Product"'),
   ])
 
   const totalPages = Math.max(1, Math.ceil(totalCount / PAGE_SIZE))
-  const categories = await (await getDb()).category.findMany({
-    where: { parentId: null },
-    select: {
-      ...CATEGORY_SELECT_BASE,
-      children: { select: { id: true, name: true } },
-    },
-    orderBy: { name: 'asc' },
-  })
+  const categories = await query('SELECT * FROM "Category')
 
   // Flatten categories for the filter dropdown
   const categoryOptions = categories.flatMap((c) => [

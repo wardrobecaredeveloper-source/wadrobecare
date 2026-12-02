@@ -36,10 +36,7 @@ export default async function AdminCampaignsPage() {
   const admin = await requireAdmin()
   const perms = await getMyPermissionCodes()
 
-  const campaigns = await (await getDb()).campaign.findMany({
-    orderBy: { startsAt: 'desc' },
-    take: 200,
-  })
+  const campaigns = await query('SELECT * FROM "Campaign')
 
   const now = new Date()
   const activeCount = campaigns.filter((c) => c.active && new Date(c.startsAt) <= now && new Date(c.endsAt) >= now).length

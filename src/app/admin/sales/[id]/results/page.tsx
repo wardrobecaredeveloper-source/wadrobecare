@@ -22,27 +22,7 @@ export default async function SaleResultsPage({ params }: { params: Params }) {
   const perms = await getMyPermissionCodes()
   const { id } = await params
 
-  const sale = await (await getDb()).sale.findUnique({
-    where: { id },
-    include: {
-      items: {
-        include: {
-          product: {
-            select: {
-              ...PRODUCT_SELECT_BASE,
-              images: { select: { url: true, altText: true }, orderBy: { position: 'asc' }, take: 1 },
-              variants: { select: { stock: true, size: true } },
-            },
-          },
-        },
-      },
-      events: {
-        include: { actor: { select: { name: true, email: true } } },
-        orderBy: { createdAt: 'desc' },
-        take: 50,
-      },
-    },
-  })
+  const sale = await queryOne('SELECT * FROM "Sale" LIMIT 1')
 
   if (!sale) notFound()
 

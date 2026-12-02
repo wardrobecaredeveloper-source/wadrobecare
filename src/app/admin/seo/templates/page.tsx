@@ -30,9 +30,9 @@ export default async function SeoTemplatesPage() {
   // Categories — try with new columns, fall back without
   let categories: any[] = []
   try {
-    categories = await (await getDb()).category.findMany({ select: { seoTitle: true, seoDescription: true, seoH1: true, seoIntroText: true } })
+    categories = await query('SELECT * FROM "Category')
   } catch {
-    categories = await (await getDb()).category.findMany({ select: { seoTitle: true, seoDescription: true } })
+    categories = await query('SELECT * FROM "Category')
   }
   for (const c of categories) {
     if (!c.seoTitle) emptyCount++
@@ -44,19 +44,9 @@ export default async function SeoTemplatesPage() {
   // Products — try with new columns, fall back without
   let products: any[] = []
   try {
-    products = await (await getDb()).product.findMany({
-      select: {
-        seoTitle: true, seoDescription: true, seoH1: true,
-        images: { select: { altText: true }, orderBy: { position: 'asc' }, take: 1 },
-      },
-    })
+    products = await query('SELECT * FROM "Product')
   } catch {
-    products = await (await getDb()).product.findMany({
-      select: {
-        seoTitle: true, seoDescription: true,
-        images: { select: { altText: true }, orderBy: { position: 'asc' }, take: 1 },
-      },
-    })
+    products = await query('SELECT * FROM "Product')
   }
   for (const p of products) {
     if (!p.seoTitle) emptyCount++
@@ -68,7 +58,7 @@ export default async function SeoTemplatesPage() {
   // Overrides — try, fall back to empty list if table doesn't exist
   let overrides: any[] = []
   try {
-    overrides = await (await getDb()).seoOverride.findMany({ select: { route: true, contentType: true, seoTitle: true, seoDescription: true, h1: true, introText: true } })
+    overrides = await query('SELECT * FROM "SeoOverride')
   } catch {
     overrides = []
   }

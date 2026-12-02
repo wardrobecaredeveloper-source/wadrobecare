@@ -43,17 +43,7 @@ export default async function AdminOrderDetailPage({
   const perms = await getMyPermissionCodes()
   const { id } = await params
 
-  const order = await (await getDb()).order.findUnique({
-    where: { id },
-    include: {
-      items: true,
-      statusHistory: { orderBy: { createdAt: 'asc' } },
-      payments: { orderBy: { createdAt: 'desc' } },
-      refunds: { orderBy: { createdAt: 'desc' } },
-      user: { select: { id: true, name: true, email: true, phone: true } },
-      coupon: { select: { id: true, code: true, type: true, value: true } },
-    },
-  })
+  const order = await queryOne('SELECT * FROM "Order" LIMIT 1')
 
   if (!order) notFound()
 

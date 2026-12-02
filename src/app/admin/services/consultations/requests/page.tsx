@@ -27,49 +27,10 @@ export default async function AdminConsultationRequestsPage({
   const selectedId = typeof sp.selected === 'string' ? sp.selected : null
 
   // Load all active bookings (exclude HELD — those are pending/expired holds).
-  const bookings = await (await getDb()).consultationBooking.findMany({
-    where: { status: { not: 'HELD' } },
-    orderBy: { createdAt: 'desc' },
-    take: 200,
-    select: {
-      id: true,
-      bookingNumber: true,
-      bookerName: true,
-      bookerPhone: true,
-      contactMethod: true,
-      recipientName: true,
-      recipientRelation: true,
-      promptWhy: true,
-      occasions: true,
-      frustration: true,
-      sessionMode: true,
-      location: true,
-      slotDate: true,
-      slotTime: true,
-      listPrice: true,
-      amountPaid: true,
-      discountLabel: true,
-      discountAmount: true,
-      discountAppliesToAll: true,
-      discountPct: true,
-      discountFree: true,
-      status: true,
-      assignedStylistId: true,
-      rescheduleReason: true,
-      rescheduledAt: true,
-      originalSlotDate: true,
-      originalSlotTime: true,
-      createdAt: true,
-      updatedAt: true,
-    },
-  })
+  const bookings = await query('SELECT * FROM "ConsultationBooking')
 
   // Stylist options — staff users only (any role except CUSTOMER).
-  const stylists = await (await getDb()).user.findMany({
-    where: { role: { not: 'CUSTOMER' }, active: true },
-    select: { id: true, name: true, email: true, role: true },
-    orderBy: { name: 'asc' },
-  })
+  const stylists = await query('SELECT * FROM "User')
 
   // Stats for the top cards
   const stats = {

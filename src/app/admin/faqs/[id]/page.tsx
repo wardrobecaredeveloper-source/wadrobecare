@@ -21,13 +21,7 @@ export default async function EditFaqPage({
   const perms = await getMyPermissionCodes()
   const { id } = await params
 
-  const faq = await (await getDb()).fAQ.findUnique({
-    where: { id },
-    select: {
-      id: true, question: true, answer: true,
-      category: true, order: true, published: true,
-    },
-  })
+  const faq = await queryOne('SELECT * FROM "FAQ" LIMIT 1')
   if (!faq) notFound()
 
   return (

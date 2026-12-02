@@ -32,21 +32,11 @@ export default async function AdminServiceEnquiryDetailPage({ params }: { params
   const perms = await getMyPermissionCodes()
   const { id } = await params
 
-  const enquiry = await (await getDb()).serviceEnquiry.findUnique({
-    where: { id },
-    include: {
-      user: { select: { id: true, name: true, email: true, phone: true } },
-      assignedTo: { select: { id: true, name: true, email: true } },
-    },
-  })
+  const enquiry = await queryOne('SELECT * FROM "ServiceEnquiry" LIMIT 1')
 
   if (!enquiry) notFound()
 
-  const staffUsers = await (await getDb()).user.findMany({
-    where: { role: { not: 'CUSTOMER' }, active: true },
-    select: { id: true, name: true, email: true, role: true },
-    orderBy: { name: 'asc' },
-  })
+  const staffUsers = await query('SELECT * FROM "User')
 
   return (
     <AdminLayout

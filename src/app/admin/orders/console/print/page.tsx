@@ -38,18 +38,7 @@ export default async function PrintOrderPage({
   const { id, file, ship, cust, imgs } = await searchParams
   if (!id) notFound()
 
-  const order = await (await getDb()).order.findUnique({
-    where: { id },
-    include: {
-      items: true,
-      payments: { orderBy: { createdAt: 'desc' }, take: 1 },
-      orderNotes: {
-        orderBy: { createdAt: 'desc' },
-        include: { author: { select: { name: true } } },
-      },
-      statusHistory: { orderBy: { createdAt: 'asc' } },
-    },
-  })
+  const order = await queryOne('SELECT * FROM "Order" LIMIT 1')
   if (!order) notFound()
 
   const copies = {

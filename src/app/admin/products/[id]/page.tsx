@@ -22,15 +22,7 @@ export default async function EditProductPage({
   const perms = await getMyPermissionCodes()
   const { id } = await params
   const [product, categories] = await Promise.all([
-    (await getDb()).product.findUnique({
-      where: { id },
-      select: {
-        ...PRODUCT_SELECT_BASE,
-        images: { orderBy: { position: 'asc' }, select: { id: true, url: true, altText: true, position: true, productId: true } },
-        variants: { orderBy: { size: 'asc' } },
-        category: { select: CATEGORY_SELECT_WITH_PARENT },
-      },
-    }),
+    queryOne('SELECT * FROM "Product" LIMIT 1'),
     getAllCategories(),
   ])
   if (!product) notFound()

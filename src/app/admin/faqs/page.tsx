@@ -29,10 +29,7 @@ export default async function AdminFaqsPage() {
   const admin = await requireAdmin()
   const perms = await getMyPermissionCodes()
 
-  const faqs = await (await getDb()).fAQ.findMany({
-    orderBy: [{ category: 'asc' }, { order: 'asc' }, { createdAt: 'desc' }],
-    take: 200,
-  })
+  const faqs = await query('SELECT * FROM "FAQ')
 
   const publishedCount = faqs.filter((f) => f.published).length
   const categories = Array.from(new Set(faqs.map((f) => f.category)))

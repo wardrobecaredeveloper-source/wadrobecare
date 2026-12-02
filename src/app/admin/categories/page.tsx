@@ -35,23 +35,7 @@ export default async function AdminCategoriesPage({
   const perms = await getMyPermissionCodes()
   const { q } = await searchParams
 
-  const categories = await (await getDb()).category.findMany({
-    where: q
-      ? {
-          OR: [
-            { name: { contains: q } },
-            { slug: { contains: q } },
-            { description: { contains: q } },
-          ],
-        }
-      : undefined,
-    orderBy: [{ parentId: 'asc' }, { order: 'asc' }],
-    select: {
-      ...CATEGORY_SELECT_BASE,
-      parent: { select: { name: true, slug: true } },
-      _count: { select: { products: true, children: true } },
-    },
-  })
+  const categories = await query('SELECT * FROM "Category')
 
   const topLevelCount = categories.filter((c) => !c.parentId).length
   const featuredCount = categories.filter((c) => c.featured).length

@@ -14,12 +14,7 @@ export const metadata = {
 export default async function NewCampaignPage() {
   await requireAdmin()
   const perms = await getMyPermissionCodes()
-  const products = await (await getDb()).product.findMany({
-    where: { published: true, status: 'ACTIVE' },
-    orderBy: { name: 'asc' },
-    select: { id: true, name: true },
-    take: 500,
-  })
+  const products = await query('SELECT * FROM "Product')
 
   return (
     <AdminLayout

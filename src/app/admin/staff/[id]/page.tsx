@@ -21,13 +21,7 @@ export default async function EditStaffPage({
   const perms = await getMyPermissionCodes()
   const { id } = await params
 
-  const staff = await (await getDb()).user.findUnique({
-    where: { id },
-    select: {
-      id: true, name: true, email: true, role: true,
-      phone: true, jobTitle: true, department: true, active: true,
-    },
-  })
+  const staff = await queryOne('SELECT * FROM "User" LIMIT 1')
   if (!staff) notFound()
   // Only allow editing staff (not customers)
   if (staff.role === 'CUSTOMER') notFound()

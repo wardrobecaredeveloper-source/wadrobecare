@@ -114,19 +114,7 @@ export default async function AdminOrderConsolePage({
   // Pull the 200 most recent orders — same as /admin/orders. Real data only,
   // no mocks. Items + statusHistory + payments + orderNotes all eager-loaded
   // so the console can render any order without a round-trip.
-  const orders = await (await getDb()).order.findMany({
-    orderBy: { createdAt: 'desc' },
-    include: {
-      items: true,
-      statusHistory: { orderBy: { createdAt: 'asc' } },
-      payments: { orderBy: { createdAt: 'desc' } },
-      orderNotes: {
-        orderBy: { createdAt: 'desc' },
-        include: { author: { select: { name: true } } },
-      },
-    },
-    take: 200,
-  })
+  const orders = await query('SELECT * FROM "Order')
 
   // Detect if any item has a known color name — used to decide whether to
   // render the swatch column at all (cheap perf win, also tells the print

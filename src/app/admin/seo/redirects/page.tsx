@@ -17,17 +17,7 @@ export default async function SeoRedirectsPage() {
   await requireSuperAdmin()
   const perms = await getMyPermissionCodes()
 
-  const redirects = await (await getDb()).redirect.findMany({
-    orderBy: { createdAt: 'desc' },
-    select: {
-      id: true,
-      fromPath: true,
-      toPath: true,
-      statusCode: true,
-      note: true,
-      createdAt: true,
-    },
-  })
+  const redirects = await query('SELECT * FROM "Redirect')
 
   const serialised = redirects.map((r) => ({
     ...r,

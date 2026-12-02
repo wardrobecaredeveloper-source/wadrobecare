@@ -27,17 +27,10 @@ export default async function SmsDiagnosticPage() {
   }
 
   // AdminSettings phone fields — where the owner phone would come from if env isn't set
-  const settings = await (await getDb()).adminSettings.findUnique({
-    where: { id: 'singleton' },
-    select: { supportPhone: true, whatsappNumber: true, storeName: true, supportEmail: true },
-  })
+  const settings = await queryOne('SELECT * FROM "AdminSettings" LIMIT 1')
 
   // Most recent SMS attempts from SmsLog
-  const recent = await (await getDb()).smsLog.findMany({
-    orderBy: { createdAt: 'desc' },
-    take: 30,
-    include: { order: { select: { orderNumber: true } } },
-  })
+  const recent = await query('SELECT * FROM "SmsLog')
 
   const sent = recent.filter((r) => r.ok).length
   const failed = recent.length - sent

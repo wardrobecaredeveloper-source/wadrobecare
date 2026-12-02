@@ -24,37 +24,23 @@ export default async function SeoSitemapPage() {
   // Categories — try with new columns, fall back without
   let categories: any[] = []
   try {
-    categories = await (await getDb()).category.findMany({
-      where: { active: true },
-      select: { id: true, name: true, slug: true, parentId: true, noindex: true, inSitemap: true },
-    })
+    categories = await query('SELECT * FROM "Category')
   } catch {
-    categories = await (await getDb()).category.findMany({
-      where: { active: true },
-      select: { id: true, name: true, slug: true, parentId: true },
-    })
+    categories = await query('SELECT * FROM "Category')
   }
 
   // Products — try with new columns, fall back without
   let products: any[] = []
   try {
-    products = await (await getDb()).product.findMany({
-      where: { published: true, status: 'ACTIVE' },
-      select: { id: true, name: true, slug: true, noindex: true, inSitemap: true },
-    })
+    products = await query('SELECT * FROM "Product')
   } catch {
-    products = await (await getDb()).product.findMany({
-      where: { published: true, status: 'ACTIVE' },
-      select: { id: true, name: true, slug: true },
-    })
+    products = await query('SELECT * FROM "Product')
   }
 
   // Overrides — try, fall back to empty list if table doesn't exist
   let overrides: any[] = []
   try {
-    overrides = await (await getDb()).seoOverride.findMany({
-      select: { route: true, contentType: true, name: true, noindex: true, inSitemap: true },
-    })
+    overrides = await query('SELECT * FROM "SeoOverride')
   } catch {
     overrides = []
   }
@@ -62,11 +48,7 @@ export default async function SeoSitemapPage() {
   // SeoAuditLog — may not exist if migration hasn't been applied
   let lastAudit: { createdAt: Date } | null = null
   try {
-    lastAudit = await (await getDb()).seoAuditLog.findFirst({
-      where: { entityType: 'sitemap', fieldName: '_regenerate' },
-      orderBy: { createdAt: 'desc' },
-      select: { createdAt: true },
-    })
+    lastAudit = await queryOne('SELECT * FROM "SeoAuditLog" LIMIT 1')
   } catch {
     lastAudit = null
   }

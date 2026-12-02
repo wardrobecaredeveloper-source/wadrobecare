@@ -33,18 +33,7 @@ export default async function AdminCustomersPage({
   const perms = await getMyPermissionCodes()
   const { q } = await searchParams
 
-  const customers = await (await getDb()).user.findMany({
-    where: {
-      role: 'CUSTOMER',
-      ...(q
-        ? {
-            OR: [
-              { name: { contains: q } },
-              { email: { contains: q } },
-              { phone: { contains: q } },
-            ],
-          }
-        : {}),
+  const customers = await query('SELECT * FROM "User'),
     },
     orderBy: { createdAt: 'desc' },
     include: {

@@ -21,14 +21,7 @@ export default async function EditCouponPage({
   const perms = await getMyPermissionCodes()
   const { id } = await params
 
-  const coupon = await (await getDb()).coupon.findUnique({
-    where: { id },
-    select: {
-      id: true, code: true, description: true, type: true, value: true,
-      minOrder: true, maxDiscount: true, usageLimit: true, perCustomerLimit: true,
-      active: true, startsAt: true, endsAt: true, freeShipping: true,
-    },
-  })
+  const coupon = await queryOne('SELECT * FROM "Coupon" LIMIT 1')
   if (!coupon) notFound()
 
   return (

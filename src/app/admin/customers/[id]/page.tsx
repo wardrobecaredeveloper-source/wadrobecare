@@ -41,32 +41,8 @@ export default async function AdminCustomerDetailPage({
   const { id } = await params
 
   const [customer, auditEntries] = await Promise.all([
-    (await getDb()).user.findUnique({
-      where: { id },
-      include: {
-        orders: {
-          include: {
-            items: { take: 1 },
-          },
-          orderBy: { createdAt: 'desc' },
-        },
-        addresses: { orderBy: { createdAt: 'desc' } },
-        reviews: {
-          include: { product: { select: { id: true, name: true, slug: true } } },
-          orderBy: { createdAt: 'desc' },
-        },
-        customerNotes: {
-          include: { author: { select: { name: true } } },
-          orderBy: [{ pinned: 'desc' }, { createdAt: 'desc' }],
-        },
-      },
-    }),
-    (await getDb()).auditLog.findMany({
-      where: { entityType: 'User', entityId: id },
-      orderBy: { createdAt: 'desc' },
-      take: 50,
-      include: { actor: { select: { name: true, role: true } } },
-    }),
+    queryOne('SELECT * FROM "User" LIMIT 1'),
+    query('SELECT * FROM "AuditLog'),
   ])
 
   if (!customer) notFound()

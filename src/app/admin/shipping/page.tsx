@@ -20,13 +20,7 @@ export default async function AdminShippingPage() {
   const admin = await requireAdmin()
   const perms = await getMyPermissionCodes()
 
-  const zones = await (await getDb()).shippingZone.findMany({
-    include: {
-      methods: { orderBy: { baseCost: 'asc' } },
-      _count: { select: { orders: true } },
-    },
-    orderBy: { name: 'asc' },
-  })
+  const zones = await query('SELECT * FROM "ShippingZone')
 
   // Serialise dates as ISO for client component
   const serializable = zones.map((z) => ({

@@ -34,20 +34,7 @@ export default async function AdminBrandsPage({
   const perms = await getMyPermissionCodes()
   const { q } = await searchParams
 
-  const brands = await (await getDb()).brand.findMany({
-    where: q
-      ? {
-          OR: [
-            { name: { contains: q } },
-            { slug: { contains: q } },
-          ],
-        }
-      : undefined,
-    orderBy: [{ name: 'asc' }],
-    include: {
-      _count: { select: { products: true } },
-    },
-  })
+  const brands = await query('SELECT * FROM "Brand')
 
   const activeCount = brands.filter((b) => b.active).length
 

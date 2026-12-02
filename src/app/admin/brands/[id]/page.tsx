@@ -21,13 +21,7 @@ export default async function EditBrandPage({
   const perms = await getMyPermissionCodes()
   const { id } = await params
 
-  const brand = await (await getDb()).brand.findUnique({
-    where: { id },
-    select: {
-      id: true, name: true, slug: true, description: true,
-      logoUrl: true, country: true, active: true,
-    },
-  })
+  const brand = await queryOne('SELECT * FROM "Brand" LIMIT 1')
   if (!brand) notFound()
 
   return (

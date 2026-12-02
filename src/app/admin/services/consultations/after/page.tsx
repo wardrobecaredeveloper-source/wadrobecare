@@ -26,27 +26,7 @@ export default async function AdminConsultationAfterPage({
 
   // Sessions that have finished (COMPLETED = session done, summary to send)
   // or are fully done (SUMMARY_SENT = summary published).
-  const sessions = await (await getDb()).consultationBooking.findMany({
-    where: { status: { in: ['COMPLETED', 'SUMMARY_SENT'] } },
-    orderBy: { slotDate: 'desc' },
-    select: {
-      id: true,
-      bookingNumber: true,
-      bookerName: true,
-      bookerPhone: true,
-      contactMethod: true,
-      slotDate: true,
-      slotTime: true,
-      sessionMode: true,
-      status: true,
-      summarySentAt: true,
-      personalShoppingBriefAt: true,
-      auditItems: true,
-      outfitPhotos: true,
-      gapItems: true,
-      elapsedMinutes: true,
-    },
-  })
+  const sessions = await query('SELECT * FROM "ConsultationBooking')
 
   return (
     <AdminLayout

@@ -25,42 +25,10 @@ export default async function AdminConsultationSessionPage({
   const selectedId = typeof sp.selected === 'string' ? sp.selected : null
 
   // Confirmed or in-session bookings only.
-  const sessions = await (await getDb()).consultationBooking.findMany({
-    where: { status: { in: ['CONFIRMED', 'IN_SESSION', 'COMPLETED'] } },
-    orderBy: { slotDate: 'asc' },
-    select: {
-      id: true,
-      bookingNumber: true,
-      bookerName: true,
-      bookerPhone: true,
-      contactMethod: true,
-      recipientName: true,
-      recipientRelation: true,
-      promptWhy: true,
-      occasions: true,
-      frustration: true,
-      sessionMode: true,
-      location: true,
-      slotDate: true,
-      slotTime: true,
-      listPrice: true,
-      amountPaid: true,
-      discountAppliesToAll: true,
-      discountPct: true,
-      discountFree: true,
-      status: true,
-      assignedStylistId: true,
-      sessionStartedAt: true,
-      elapsedMinutes: true,
-      auditItems: true,
-      outfitPhotos: true,
-      gapItems: true,
-      sessionNotes: true,
-    },
-  })
+  const sessions = await query('SELECT * FROM "ConsultationBooking')
 
   // Fees (for extra-time billing).
-  const settings = await (await getDb()).consultationServiceSetting.findUnique({ where: { id: 'singleton' } })
+  const settings = await queryOne('SELECT * FROM "ConsultationServiceSetting" WHERE id = 'singleton'')
   const fees = {
     baseFee: settings?.baseFee ?? 45000,
     extraHourFee: settings?.extraHourFee ?? 10000,

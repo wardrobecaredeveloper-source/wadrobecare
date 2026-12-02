@@ -22,21 +22,8 @@ export default async function EditCampaignPage({
   const { id } = await params
 
   const [campaign, products] = await Promise.all([
-    (await getDb()).campaign.findUnique({
-      where: { id },
-      select: {
-        id: true, name: true, description: true, type: true, active: true,
-        startsAt: true, endsAt: true, discountType: true, discountValue: true,
-        audienceTags: true, usageLimit: true,
-        products: { select: { productId: true } },
-      },
-    }),
-    (await getDb()).product.findMany({
-      where: { status: 'ACTIVE' },
-      orderBy: { name: 'asc' },
-      select: { id: true, name: true },
-      take: 500,
-    }),
+    queryOne('SELECT * FROM "Campaign" LIMIT 1'),
+    query('SELECT * FROM "Product'),
   ])
   if (!campaign) notFound()
 

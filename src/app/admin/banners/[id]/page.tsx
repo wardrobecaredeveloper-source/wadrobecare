@@ -21,14 +21,7 @@ export default async function EditBannerPage({
   const perms = await getMyPermissionCodes()
   const { id } = await params
 
-  const banner = await (await getDb()).promotionalBanner.findUnique({
-    where: { id },
-    select: {
-      id: true, title: true, subtitle: true, image: true,
-      ctaText: true, ctaHref: true, active: true, order: true,
-      startsAt: true, endsAt: true,
-    },
-  })
+  const banner = await queryOne('SELECT * FROM "PromotionalBanner" LIMIT 1')
   if (!banner) notFound()
 
   return (

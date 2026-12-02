@@ -54,15 +54,7 @@ export default async function AdminOrdersPage({
   const notifs = myNotifications.map((n) => ({ ...n, createdAt: n.createdAt.toISOString() }))
   const activeStatus = (status ?? 'ALL').toUpperCase()
 
-  const orders = await (await getDb()).order.findMany({
-    where: activeStatus !== 'ALL' ? { status: activeStatus as any } : undefined,
-    orderBy: { createdAt: 'desc' },
-    include: {
-      items: true,
-      statusHistory: { orderBy: { createdAt: 'asc' } },
-    },
-    take: 200,
-  })
+  const orders = await query('SELECT * FROM "Order')
 
   const serializedOrders: OrderWithDetails[] = orders.map((o) => ({
     ...o,
@@ -78,10 +70,7 @@ export default async function AdminOrdersPage({
     : null
 
   // Status counts for tab badges
-  const statusCounts = await (await getDb()).order.groupBy({
-    by: ['status'],
-    _count: true,
-  })
+  const statusCounts = await query('SELECT * FROM "Order"')
   const countMap = new Map(statusCounts.map((s) => [s.status, s._count]))
 
   return (

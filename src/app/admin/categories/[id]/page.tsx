@@ -22,19 +22,8 @@ export default async function EditCategoryPage({
   const { id } = await params
 
   const [category, parents] = await Promise.all([
-    (await getDb()).category.findUnique({
-      where: { id },
-      select: {
-        id: true, name: true, slug: true, description: true, parentId: true,
-        image: true, order: true, featured: true, active: true,
-        seoTitle: true, seoDescription: true, seoKeywords: true,
-      },
-    }),
-    (await getDb()).category.findMany({
-      where: { parentId: null, NOT: { id } },
-      orderBy: { name: 'asc' },
-      select: { id: true, name: true, slug: true },
-    }),
+    queryOne('SELECT * FROM "Category" LIMIT 1'),
+    query('SELECT * FROM "Category'),
   ])
   if (!category) notFound()
 
