@@ -23,7 +23,7 @@ export default async function EditCampaignPage({
 
   const [campaign, products] = await Promise.all([
     queryOne('SELECT * FROM "Campaign" LIMIT 1'),
-    query('SELECT * FROM "Product'),
+    query('SELECT * FROM "Product"'),
   ])
   if (!campaign) notFound()
 

@@ -34,15 +34,15 @@ export default async function AdminConsultationCalendarPage({
   const days = weekChips(monday)
 
   // Stylists (staff users, excluding customer)
-  const stylists = await query('SELECT * FROM "User')
+  const stylists = await query('SELECT * FROM "User"')
 
   // Load all bookings for this week (Mon–Sat, all times)
   const startDate = new Date(days[0].key + 'T00:00:00Z')
   const endDate = new Date(days[5].key + 'T23:59:59Z')
-  const bookings = await query('SELECT * FROM "ConsultationBooking')
+  const bookings = await query('SELECT * FROM "ConsultationBooking"')
 
   // Blocked slots for this week
-  const blocked = await query('SELECT * FROM "ConsultationBlockedSlot')
+  const blocked = await query('SELECT * FROM "ConsultationBlockedSlot"')
 
   // Availability rules (singleton)
   const availability = await queryOne(`SELECT * FROM "ConsultationAvailability" WHERE id = 'singleton'`)

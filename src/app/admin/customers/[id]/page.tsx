@@ -42,7 +42,7 @@ export default async function AdminCustomerDetailPage({
 
   const [customer, auditEntries] = await Promise.all([
     queryOne('SELECT * FROM "User" LIMIT 1'),
-    query('SELECT * FROM "AuditLog'),
+    query('SELECT * FROM "AuditLog"'),
   ])
 
   if (!customer) notFound()

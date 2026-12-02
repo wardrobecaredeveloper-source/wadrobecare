@@ -54,7 +54,7 @@ export default async function AdminOrdersPage({
   const notifs = myNotifications.map((n) => ({ ...n, createdAt: n.createdAt.toISOString() }))
   const activeStatus = (status ?? 'ALL').toUpperCase()
 
-  const orders = await query('SELECT * FROM "Order')
+  const orders = await query('SELECT * FROM "Order"')
 
   const serializedOrders: OrderWithDetails[] = orders.map((o) => ({
     ...o,

@@ -16,7 +16,7 @@ export default async function AdminPSShortlistPage({ searchParams }: { searchPar
   const sp = await searchParams
   const selectedId = typeof sp.selected === 'string' ? sp.selected : null
 
-  const requests = await query('SELECT * FROM "PersonalShoppingRequest')
+  const requests = await query('SELECT * FROM "PersonalShoppingRequest"')
 
   const requestIds = requests.map((r) => r.id)
   const allItems = await query('SELECT * FROM "PSItem" WHERE "requestId" = ANY($1::text[]) ORDER BY "createdAt" ASC', [requestIds])

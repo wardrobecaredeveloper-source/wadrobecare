@@ -32,7 +32,7 @@ export default async function AdminSalesPage({ searchParams }: { searchParams: S
   const sp = await searchParams
   const statusFilter = sp.status || 'all'
 
-  const sales = await query('SELECT * FROM "Sale')
+  const sales = await query('SELECT * FROM "Sale"')
 
   const now = new Date()
   const withEffectiveStatus = sales.map((s) => ({

@@ -43,7 +43,7 @@ export default async function AdminAuditPage({
   const perms = await getMyPermissionCodes()
   const { action, entityType, actorId } = await searchParams
 
-  const logs = await query('SELECT * FROM "AuditLog')
+  const logs = await query('SELECT * FROM "AuditLog"')
 
   return (
     <AdminLayout

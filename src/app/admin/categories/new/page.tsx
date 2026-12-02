@@ -14,7 +14,7 @@ export const metadata = {
 export default async function NewCategoryPage() {
   await requireAdmin()
   const perms = await getMyPermissionCodes()
-  const parents = await query('SELECT * FROM "Category')
+  const parents = await query('SELECT * FROM "Category"')
   return (
     <AdminLayout
       title="New Category"

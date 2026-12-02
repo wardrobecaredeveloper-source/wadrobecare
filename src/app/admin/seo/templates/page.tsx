@@ -30,9 +30,9 @@ export default async function SeoTemplatesPage() {
   // Categories — try with new columns, fall back without
   let categories: any[] = []
   try {
-    categories = await query('SELECT * FROM "Category')
+    categories = await query('SELECT * FROM "Category"')
   } catch {
-    categories = await query('SELECT * FROM "Category')
+    categories = await query('SELECT * FROM "Category"')
   }
   for (const c of categories) {
     if (!c.seoTitle) emptyCount++
@@ -44,9 +44,9 @@ export default async function SeoTemplatesPage() {
   // Products — try with new columns, fall back without
   let products: any[] = []
   try {
-    products = await query('SELECT * FROM "Product')
+    products = await query('SELECT * FROM "Product"')
   } catch {
-    products = await query('SELECT * FROM "Product')
+    products = await query('SELECT * FROM "Product"')
   }
   for (const p of products) {
     if (!p.seoTitle) emptyCount++
@@ -58,7 +58,7 @@ export default async function SeoTemplatesPage() {
   // Overrides — try, fall back to empty list if table doesn't exist
   let overrides: any[] = []
   try {
-    overrides = await query('SELECT * FROM "SeoOverride')
+    overrides = await query('SELECT * FROM "SeoOverride"')
   } catch {
     overrides = []
   }

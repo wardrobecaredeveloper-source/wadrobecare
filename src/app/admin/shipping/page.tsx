@@ -20,7 +20,7 @@ export default async function AdminShippingPage() {
   const admin = await requireAdmin()
   const perms = await getMyPermissionCodes()
 
-  const zones = await query('SELECT * FROM "ShippingZone')
+  const zones = await query('SELECT * FROM "ShippingZone"')
 
   // Serialise dates as ISO for client component
   const serializable = zones.map((z) => ({

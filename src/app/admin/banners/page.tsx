@@ -29,7 +29,7 @@ export default async function AdminBannersPage() {
   const admin = await requireAdmin()
   const perms = await getMyPermissionCodes()
 
-  const banners = await query('SELECT * FROM "PromotionalBanner')
+  const banners = await query('SELECT * FROM "PromotionalBanner"')
 
   const activeCount = banners.filter((b) => b.active).length
   const now = new Date()

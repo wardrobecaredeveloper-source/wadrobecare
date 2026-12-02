@@ -23,7 +23,7 @@ export default async function EditCategoryPage({
 
   const [category, parents] = await Promise.all([
     queryOne('SELECT * FROM "Category" LIMIT 1'),
-    query('SELECT * FROM "Category'),
+    query('SELECT * FROM "Category"'),
   ])
   if (!category) notFound()
 

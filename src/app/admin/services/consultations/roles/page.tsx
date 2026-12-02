@@ -18,7 +18,7 @@ export default async function AdminConsultationRolesPage() {
   const perms = await getMyPermissionCodes()
 
   // Load staff (non-customer users)
-  const people = await query('SELECT * FROM "User')
+  const people = await query('SELECT * FROM "User"')
 
   return (
     <AdminLayout

@@ -26,7 +26,7 @@ export default async function AdminConsultationAfterPage({
 
   // Sessions that have finished (COMPLETED = session done, summary to send)
   // or are fully done (SUMMARY_SENT = summary published).
-  const sessions = await query('SELECT * FROM "ConsultationBooking')
+  const sessions = await query('SELECT * FROM "ConsultationBooking"')
 
   return (
     <AdminLayout

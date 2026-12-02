@@ -16,7 +16,7 @@ export default async function AdminPSFulfilmentPage({ searchParams }: { searchPa
   const sp = await searchParams
   const selectedId = typeof sp.selected === 'string' ? sp.selected : null
 
-  const requests = await query('SELECT * FROM "PersonalShoppingRequest')
+  const requests = await query('SELECT * FROM "PersonalShoppingRequest"')
 
   const requestIds = requests.map((r) => r.id)
   const [allItems, allEvents] = await Promise.all([

@@ -24,23 +24,23 @@ export default async function SeoSitemapPage() {
   // Categories — try with new columns, fall back without
   let categories: any[] = []
   try {
-    categories = await query('SELECT * FROM "Category')
+    categories = await query('SELECT * FROM "Category"')
   } catch {
-    categories = await query('SELECT * FROM "Category')
+    categories = await query('SELECT * FROM "Category"')
   }
 
   // Products — try with new columns, fall back without
   let products: any[] = []
   try {
-    products = await query('SELECT * FROM "Product')
+    products = await query('SELECT * FROM "Product"')
   } catch {
-    products = await query('SELECT * FROM "Product')
+    products = await query('SELECT * FROM "Product"')
   }
 
   // Overrides — try, fall back to empty list if table doesn't exist
   let overrides: any[] = []
   try {
-    overrides = await query('SELECT * FROM "SeoOverride')
+    overrides = await query('SELECT * FROM "SeoOverride"')
   } catch {
     overrides = []
   }

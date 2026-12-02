@@ -35,7 +35,7 @@ export default async function AdminCategoriesPage({
   const perms = await getMyPermissionCodes()
   const { q } = await searchParams
 
-  const categories = await query('SELECT * FROM "Category')
+  const categories = await query('SELECT * FROM "Category"')
 
   const topLevelCount = categories.filter((c) => !c.parentId).length
   const featuredCount = categories.filter((c) => c.featured).length

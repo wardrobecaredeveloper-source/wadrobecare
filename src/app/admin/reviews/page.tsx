@@ -50,7 +50,7 @@ export default async function AdminReviewsPage({
     }
   })()
 
-  const reviews = await query('SELECT * FROM "Review')
+  const reviews = await query('SELECT * FROM "Review"')
 
   const counts = await query('SELECT * FROM "Review"')
 

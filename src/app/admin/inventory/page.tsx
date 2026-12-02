@@ -34,7 +34,7 @@ export default async function AdminInventoryPage({
   const perms = await getMyPermissionCodes()
   const { q, status } = await searchParams
 
-  const variants = await query('SELECT * FROM "ProductVariant')
+  const variants = await query('SELECT * FROM "ProductVariant"')
 
   // Filter in memory so we can use computed stock status
   let rows = variants.map((v) => {

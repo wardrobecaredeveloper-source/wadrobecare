@@ -27,10 +27,10 @@ export default async function AdminConsultationRequestsPage({
   const selectedId = typeof sp.selected === 'string' ? sp.selected : null
 
   // Load all active bookings (exclude HELD — those are pending/expired holds).
-  const bookings = await query('SELECT * FROM "ConsultationBooking')
+  const bookings = await query('SELECT * FROM "ConsultationBooking"')
 
   // Stylist options — staff users only (any role except CUSTOMER).
-  const stylists = await query('SELECT * FROM "User')
+  const stylists = await query('SELECT * FROM "User"')
 
   // Stats for the top cards
   const stats = {

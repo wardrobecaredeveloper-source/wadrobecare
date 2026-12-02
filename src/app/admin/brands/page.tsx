@@ -34,7 +34,7 @@ export default async function AdminBrandsPage({
   const perms = await getMyPermissionCodes()
   const { q } = await searchParams
 
-  const brands = await query('SELECT * FROM "Brand')
+  const brands = await query('SELECT * FROM "Brand"')
 
   const activeCount = brands.filter((b) => b.active).length
 

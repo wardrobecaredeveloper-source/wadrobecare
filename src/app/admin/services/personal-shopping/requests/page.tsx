@@ -21,7 +21,7 @@ export default async function AdminPSRequestsPage({ searchParams }: { searchPara
   const statusFilter = typeof sp.status === 'string' ? sp.status : 'all'
   const selectedId = typeof sp.selected === 'string' ? sp.selected : null
 
-  const requests = await query('SELECT * FROM "PersonalShoppingRequest')
+  const requests = await query('SELECT * FROM "PersonalShoppingRequest"')
 
   // Fetch items and events separately (sqlite doesn't support Prisma relations)
   const requestIds = requests.map((r) => r.id)
@@ -37,7 +37,7 @@ export default async function AdminPSRequestsPage({ searchParams }: { searchPara
     if ((eventsByRequest.get(e.requestId)?.length ?? 0) < 10) eventsByRequest.get(e.requestId)?.push(e)
   })
 
-  const stylists = await query('SELECT * FROM "User')
+  const stylists = await query('SELECT * FROM "User"')
 
   const stats = {
     total: requests.length,

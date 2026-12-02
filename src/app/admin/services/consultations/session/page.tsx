@@ -25,7 +25,7 @@ export default async function AdminConsultationSessionPage({
   const selectedId = typeof sp.selected === 'string' ? sp.selected : null
 
   // Confirmed or in-session bookings only.
-  const sessions = await query('SELECT * FROM "ConsultationBooking')
+  const sessions = await query('SELECT * FROM "ConsultationBooking"')
 
   // Fees (for extra-time billing).
   const settings = await queryOne(`SELECT * FROM "ConsultationServiceSetting" WHERE id = 'singleton'`)

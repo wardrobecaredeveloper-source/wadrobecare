@@ -30,7 +30,7 @@ export default async function AdminPSRolesPage() {
   await requireStaffWithPermission('service.enquiry.manage')
   const perms = await getMyPermissionCodes()
 
-  const people = await query('SELECT * FROM "User')
+  const people = await query('SELECT * FROM "User"')
 
   function mapRole(r: string): string {
     if (r === 'ADMIN' || r === 'MANAGER') return 'owner'

@@ -30,7 +30,7 @@ export default async function SmsDiagnosticPage() {
   const settings = await queryOne('SELECT * FROM "AdminSettings" LIMIT 1')
 
   // Most recent SMS attempts from SmsLog
-  const recent = await query('SELECT * FROM "SmsLog')
+  const recent = await query('SELECT * FROM "SmsLog"')
 
   const sent = recent.filter((r) => r.ok).length
   const failed = recent.length - sent

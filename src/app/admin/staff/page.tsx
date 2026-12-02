@@ -38,7 +38,7 @@ export default async function AdminStaffPage() {
   const admin = await requireAdmin()
   const perms = await getMyPermissionCodes()
 
-  const staff = await query('SELECT * FROM "User')
+  const staff = await query('SELECT * FROM "User"')
 
   const activeCount = staff.filter((s) => s.active).length
 

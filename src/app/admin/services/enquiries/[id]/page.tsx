@@ -36,7 +36,7 @@ export default async function AdminServiceEnquiryDetailPage({ params }: { params
 
   if (!enquiry) notFound()
 
-  const staffUsers = await query('SELECT * FROM "User')
+  const staffUsers = await query('SELECT * FROM "User"')
 
   return (
     <AdminLayout

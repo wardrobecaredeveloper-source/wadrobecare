@@ -14,7 +14,7 @@ export const metadata = {
 export default async function NewCampaignPage() {
   await requireAdmin()
   const perms = await getMyPermissionCodes()
-  const products = await query('SELECT * FROM "Product')
+  const products = await query('SELECT * FROM "Product"')
 
   return (
     <AdminLayout

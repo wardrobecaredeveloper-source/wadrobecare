@@ -26,10 +26,10 @@ export default async function AdminConsultationFeesPage() {
   }
 
   // Promo codes
-  const codes = await query('SELECT * FROM "ConsultationPromoCode')
+  const codes = await query('SELECT * FROM "ConsultationPromoCode"')
 
   // Automatic offers (discount rules)
-  const rules = await query('SELECT * FROM "ConsultationDiscountRule')
+  const rules = await query('SELECT * FROM "ConsultationDiscountRule"')
 
   return (
     <AdminLayout

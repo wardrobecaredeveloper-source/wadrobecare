@@ -62,12 +62,12 @@ export default async function AdminProductsPage({
   }
 
   const [products, totalCount] = await Promise.all([
-    query('SELECT * FROM "Product'),
+    query('SELECT * FROM "Product"'),
     queryOne('SELECT COUNT(*) as c FROM "Product"'),
   ])
 
   const totalPages = Math.max(1, Math.ceil(totalCount / PAGE_SIZE))
-  const categories = await query('SELECT * FROM "Category')
+  const categories = await query('SELECT * FROM "Category"')
 
   // Flatten categories for the filter dropdown
   const categoryOptions = categories.flatMap((c) => [
