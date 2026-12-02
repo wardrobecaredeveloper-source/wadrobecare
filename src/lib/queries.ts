@@ -2,20 +2,6 @@
 // import type { Prisma } from '@prisma/client'
 import { query, queryOne, num, numOrNull } from '@/lib/db-pg'
 
-// Lazy Prisma import — only loads the 200KB Prisma runtime module when
-// a function that actually needs Prisma is called. Customer-facing
-// pages (getProducts, getCategories, etc.) use raw pg and never trigger
-// this import. Admin-only functions call getDb() which lazily imports.
-//
-// The /* @vite-ignore */ comment forces Vite/Rollup to keep this as a
-// runtime dynamic import instead of statically bundling @/lib/db into
-// the main chunk. Without it, the 380KB Prisma runtime would be loaded
-// at cold start on every page.
-async function getDb() {
-  const mod = await import(/* @vite-ignore */ '@/lib/db')
-  return mod.db
-}
-
 // ============================================================
 // CATALOGUE QUERIES
 // ============================================================
@@ -276,13 +262,27 @@ export async function getCategories() {
 }
 
 export async function getAllCategories() {
-  return (await getDb()).category.findMany({
-    orderBy: { name: 'asc' },
-    select: {
-      ...CATEGORY_SELECT_BASE,
-      parent: { select: { name: true } },
-      children: { select: CATEGORY_SELECT_BASE, orderBy: { name: 'asc' } },
-    },
+  const all = await query(`SELECT ${CATEGORY_COLUMNS} FROM "Category" ORDER BY name ASC`)
+  const parents = all.filter((c: any) => !c.parentId)
+  const children = all.filter((c: any) => c.parentId)
+  const childrenByParent: Record<string, any[]> = {}
+  for (const c of children) {
+    const mapped = mapCategoryRow(c)
+    if (!childrenByParent[c.parentId]) childrenByParent[c.parentId] = []
+    childrenByParent[c.parentId].push(mapped)
+  }
+  // Fetch parent names
+  const parentIds = [...new Set(all.map((c: any) => c.parentId).filter(Boolean))] as string[]
+  let parentNames: Record<string, string> = {}
+  if (parentIds.length > 0) {
+    const parentRows = await query(`SELECT id, name FROM "Category" WHERE id = ANY($1::text[])`, [parentIds])
+    for (const p of parentRows) parentNames[p.id] = p.name
+  }
+  return parents.map((p: any) => {
+    const mapped = mapCategoryRow(p)
+    mapped.parent = mapped.parentId ? { name: parentNames[mapped.parentId] || '' } : null
+    mapped.children = childrenByParent[p.id] || []
+    return mapped
   })
 }
 
