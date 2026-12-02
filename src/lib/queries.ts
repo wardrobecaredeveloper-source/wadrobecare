@@ -89,12 +89,6 @@ export const PRODUCT_SELECT_BASE = {
 } as const
 
 export type ProductWithRelations = any
-  include: {
-    images: true
-    variants: true
-    category: { include: { parent: true } }
-  }
-}>
 
 // ============================================================
 // RAW PG HELPERS (no Prisma Wasm engine — works on Workers free tier)
