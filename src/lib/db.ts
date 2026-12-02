@@ -1,14 +1,10 @@
 /**
- * Wardrobecare Prisma client — runtime-aware + lazy-loading.
+ * Wardrobecare Prisma client — fully lazy, zero static Prisma imports.
  *
- * PrismaClient is imported STATICALLY so Vite bundles the Wasm engine.
- * The actual PrismaClient construction (and Wasm compile) is deferred
- * to first use via the lazy getDb() pattern.
+ * No top-level import of PrismaClient, pg, or @prisma/adapter-pg.
+ * Everything is loaded dynamically on first use.
+ * This ensures the Prisma runtime is NEVER bundled into the main chunk.
  */
-
-import { PrismaClient } from '@prisma/client'
-import { Pool } from 'pg'
-import { PrismaPg } from '@prisma/adapter-pg'
 
 const globalForPrisma = globalThis as unknown as {
   prisma: any
@@ -47,19 +43,23 @@ async function buildClient(): Promise<any> {
       const cfModule: any = await import('cloudflare:workers')
       const hyperdrive = cfModule?.env?.HYPERDRIVE
       if (hyperdrive?.connectionString) {
-        const pool = new Pool({
+        const pgMod: any = await import('pg')
+        const adapterMod: any = await import('@prisma/adapter-pg')
+        const pool = new pgMod.Pool({
           connectionString: hyperdrive.connectionString,
           max: 1,
           idleTimeoutMillis: 10000,
           connectionTimeoutMillis: 10000,
         })
-        const adapter = new PrismaPg(pool)
-        return new PrismaClient({ adapter, log: ['error'] })
+        const adapter = new adapterMod.PrismaPg(pool)
+        const prismaMod: any = await import('@prisma/client')
+        return new prismaMod.PrismaClient({ adapter, log: ['error'] })
       }
     } catch (e: any) {
       console.error('[db] Workers Prisma path failed:', e?.message)
     }
-    return new PrismaClient({
+    const prismaMod: any = await import('@prisma/client')
+    return new prismaMod.PrismaClient({
       log: ['error'],
       datasources: process.env.DATABASE_URL
         ? { db: { url: process.env.DATABASE_URL } }
@@ -67,9 +67,10 @@ async function buildClient(): Promise<any> {
     })
   }
   // Node / Vercel
+  const prismaMod: any = await import('@prisma/client')
   const client =
     globalForPrisma.prisma ??
-    new PrismaClient({
+    new prismaMod.PrismaClient({
       log: process.env.NODE_ENV === 'development' ? ['error', 'warn'] : ['error'],
       datasources: process.env.DATABASE_URL
         ? { db: { url: process.env.DATABASE_URL } }
@@ -82,6 +83,7 @@ async function buildClient(): Promise<any> {
 /**
  * Deep async Proxy that supports Prisma's method-chaining API while
  * deferring PrismaClient construction to first method call.
+ * Importing this module is free — zero Prisma code loaded at import time.
  */
 function makeAsyncProxy(path: PropertyKey[]): any {
   const target = async (...args: any[]) => {
