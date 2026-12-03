@@ -1,5 +1,5 @@
-import { getDb } from '@/lib/db-lazy'
 'use server'
+import { getDb } from '@/lib/db-lazy'
 
 /**
  * Admin server actions for all NEW entities introduced in the dashboard upgrade.

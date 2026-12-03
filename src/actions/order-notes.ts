@@ -1,5 +1,5 @@
-import { getDb } from '@/lib/db-lazy'
 'use server'
+import { getDb } from '@/lib/db-lazy'
 
 import { revalidatePath } from 'next/cache'
 import { requireStaffWithPermission } from '@/lib/permissions'

@@ -1,5 +1,5 @@
-import { getDb } from '@/lib/db-lazy'
 'use server'
+import { getDb } from '@/lib/db-lazy'
 
 /**
  * SEO Manager — server actions.

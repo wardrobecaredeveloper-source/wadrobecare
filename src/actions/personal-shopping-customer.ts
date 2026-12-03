@@ -1,10 +1,10 @@
+'use server'
 import { getDb } from '@/lib/db-lazy'
 /**
  * Personal Shopping — customer-facing server actions.
  * The sync `checkBriefGuard` helper lives in src/lib/ps-brief-guard.ts.
  */
 
-'use server'
 
 import { getSession } from '@/lib/session'
 import {

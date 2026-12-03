@@ -1,5 +1,5 @@
-import { getDb } from '@/lib/db-lazy'
 'use server'
+import { getDb } from '@/lib/db-lazy'
 
 import { generateOrderNumber, calculateDeliveryFee } from '@/lib/format'
 import { initializePaystackTransaction, verifyPaystackTransaction } from '@/lib/paystack/server'
