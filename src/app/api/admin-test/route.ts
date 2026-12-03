@@ -6,6 +6,15 @@ export const dynamic = "force-dynamic";
 export async function GET() {
   const result: Record<string, unknown> = {};
 
+  // ---- /admin/seo ----
+  try {
+    const { getSeoOverviewStats } = await import("@/lib/seo-queries");
+    const stats = await getSeoOverviewStats();
+    result.seoStats = { ok: true, avg: stats.avg, total: stats.total, issues: stats.issues.length };
+  } catch (e: any) {
+    result.seoStats = { ok: false, error: e?.message?.slice(0, 600), stack: e?.stack?.slice(0, 1000) };
+  }
+
   // ---- /admin/products ----
   try {
     const p = await query(`
