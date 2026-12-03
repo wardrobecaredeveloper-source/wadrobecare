@@ -1,7 +1,7 @@
 import Link from 'next/link'
 import { requireAdmin } from '@/lib/session'
 import { getMyPermissionCodes } from '@/lib/permissions'
-import { query, queryOne } from '@/lib/db-pg'
+import { query, num } from '@/lib/db-pg'
 import { formatNGN, formatDateShort } from '@/lib/format'
 import { AdminLayout } from '@/components/admin/admin-layout'
 import { AdminHeaderToolbar } from '@/components/admin/admin-header-toolbar'
@@ -33,34 +33,65 @@ export default async function AdminCustomersPage({
   const perms = await getMyPermissionCodes()
   const { q } = await searchParams
 
-  const customers = await query('SELECT * FROM "User"')
+  // Fetch users with their orders aggregated as a JSON array
+  // pg returns json_agg as a parsed JS array
+  const customers = await query<any>(`
+    SELECT
+      u.*,
+      COALESCE(
+        json_agg(json_build_object('id', o.id, 'total', o.total, 'createdAt', o."createdAt"))
+        FILTER (WHERE o.id IS NOT NULL),
+        '[]'
+      ) AS orders
+    FROM "User" u
+    LEFT JOIN "Order" o ON o."userId" = u.id
+    GROUP BY u.id
+    ORDER BY u."createdAt" DESC
+  `)
 
-  const myNotifications = await query('SELECT id, type, title, body, link, read, "createdAt" FROM "Notification" WHERE "recipientId" = $1 ORDER BY "createdAt" DESC LIMIT 20', [admin]);
+  const myNotifications = await query<any>(
+    'SELECT id, type, title, body, link, read, "createdAt" FROM "Notification" WHERE "recipientId" = $1 ORDER BY "createdAt" DESC LIMIT 20',
+    [admin],
+  )
   const notifs = myNotifications.map((n) => ({
     ...n,
-    createdAt: (n.createdAt instanceof Date ? n.createdAt.toISOString() : n.createdAt),
+    createdAt: n.createdAt instanceof Date ? n.createdAt.toISOString() : n.createdAt,
   }))
 
-  const rows = customers.map((c) => {
-    const ordersCount = c.orders.length
-    const totalSpent = c.orders.reduce((s, o) => s + o.total, 0)
-    const lastOrderDate = c.orders.reduce<Date | null>((max, o) => {
-      if (!max || o.createdAt > max) return o.createdAt
-      return max
-    }, null)
-    return {
-      id: c.id,
-      name: c.name ?? '—',
-      email: c.email,
-      phone: c.phone ?? '—',
-      active: c.active,
-      tags: c.tags,
-      ordersCount,
-      totalSpent,
-      lastOrderDate,
-      createdAt: c.createdAt,
-    }
-  })
+  // Build display rows — match the original Prisma-derived shape
+  const rows = customers
+    .filter((c) => {
+      if (!q) return true
+      const needle = q.toLowerCase()
+      return (
+        (c.name ?? '').toLowerCase().includes(needle) ||
+        (c.email ?? '').toLowerCase().includes(needle) ||
+        (c.phone ?? '').toLowerCase().includes(needle)
+      )
+    })
+    .map((c) => {
+      const orders = Array.isArray(c.orders) ? c.orders : []
+      const ordersCount = orders.length
+      const totalSpent = orders.reduce((s: number, o: any) => s + num(o.total), 0)
+      const lastOrderDate = orders.reduce((max: Date | null, o: any) => {
+        const d = o.createdAt instanceof Date ? o.createdAt : new Date(o.createdAt)
+        if (isNaN(d.getTime())) return max
+        if (!max || d > max) return d
+        return max
+      }, null)
+      return {
+        id: c.id,
+        name: c.name ?? '—',
+        email: c.email,
+        phone: c.phone ?? '—',
+        active: c.active,
+        tags: c.tags,
+        ordersCount,
+        totalSpent,
+        lastOrderDate,
+        createdAt: c.createdAt,
+      }
+    })
 
   const totalRevenue = rows.reduce((s, r) => s + r.totalSpent, 0)
   const totalOrders = rows.reduce((s, r) => s + r.ordersCount, 0)

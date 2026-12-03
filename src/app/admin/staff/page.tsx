@@ -2,7 +2,7 @@ import Link from 'next/link'
 import { UserPlus, Pencil } from 'lucide-react'
 import { requireAdmin } from '@/lib/session'
 import { getMyPermissionCodes } from '@/lib/permissions'
-import { query, queryOne } from '@/lib/db-pg'
+import { query, num } from '@/lib/db-pg'
 import { AdminLayout } from '@/components/admin/admin-layout'
 import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
@@ -35,10 +35,17 @@ const ROLE_STYLES: Record<string, string> = {
 }
 
 export default async function AdminStaffPage() {
-  const admin = await requireAdmin()
+  await requireAdmin()
   const perms = await getMyPermissionCodes()
 
-  const staff = await query('SELECT * FROM "User"')
+  // Fetch users with their audit log count
+  const staff = await query<any>(`
+    SELECT
+      u.*,
+      (SELECT COUNT(*)::int FROM "AuditLog" al WHERE al."actorId" = u.id) AS "auditLogCount"
+    FROM "User" u
+    ORDER BY u."createdAt" DESC
+  `)
 
   const activeCount = staff.filter((s) => s.active).length
 
@@ -103,7 +110,7 @@ export default async function AdminStaffPage() {
                       <TableCell className="text-sm">{s.email}</TableCell>
                       <TableCell>
                         <Badge variant="outline" className={ROLE_STYLES[s.role] ?? ''}>
-                          {s.role.replace(/_/g, ' ')}
+                          {(s.role ?? '').replace(/_/g, ' ')}
                         </Badge>
                       </TableCell>
                       <TableCell className="text-sm">
@@ -124,7 +131,7 @@ export default async function AdminStaffPage() {
                         )}
                       </TableCell>
                       <TableCell className="text-right tabular-nums text-muted-foreground">
-                        {s._count.auditLogs}
+                        {num(s.auditLogCount)}
                       </TableCell>
                       <TableCell className="text-sm text-muted-foreground">
                         {formatDate(s.createdAt)}

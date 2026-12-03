@@ -2,7 +2,7 @@ import Link from 'next/link'
 import { Plus, SlidersHorizontal } from 'lucide-react'
 import { requireAdmin } from '@/lib/session'
 import { getMyPermissionCodes } from '@/lib/permissions'
-import { query, queryOne } from '@/lib/db-pg'
+import { query, num } from '@/lib/db-pg'
 import { AdminLayout } from '@/components/admin/admin-layout'
 import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
@@ -30,20 +30,45 @@ export default async function AdminInventoryPage({
 }: {
   searchParams: Promise<{ q?: string; status?: string }>
 }) {
-  const admin = await requireAdmin()
+  await requireAdmin()
   const perms = await getMyPermissionCodes()
   const { q, status } = await searchParams
 
-  const variants = await query('SELECT * FROM "ProductVariant"')
+  // Fetch every variant with its product (id + name + slug)
+  const variants = await query<any>(`
+    SELECT
+      pv.*,
+      p.id AS "productId",
+      p.name AS "productName",
+      p.slug AS "productSlug"
+    FROM "ProductVariant" pv
+    LEFT JOIN "Product" p ON pv."productId" = p.id
+    ORDER BY p.name ASC, pv.size ASC
+  `)
 
-  // Filter in memory so we can use computed stock status
+  // Compute stock status per variant — match original logic
   let rows = variants.map((v) => {
-    const isOut = v.stock <= 0
-    const isLow = !isOut && v.stock <= v.lowStockThreshold
+    const stock = num(v.stock)
+    const threshold = num(v.lowStockThreshold)
+    const isOut = stock <= 0
+    const isLow = !isOut && stock <= threshold
     const status: 'in' | 'low' | 'out' = isOut ? 'out' : isLow ? 'low' : 'in'
-    return { v, status }
+    return {
+      v: {
+        ...v,
+        stock,
+        lowStockThreshold: threshold,
+        product: {
+          id: v.productId,
+          name: v.productName ?? '—',
+          slug: v.productSlug ?? '',
+        },
+      },
+      status,
+    }
   })
 
+  // Search filter (must use product name + sku, both in-memory)
   if (q) {
     const needle = q.toLowerCase()
     rows = rows.filter(

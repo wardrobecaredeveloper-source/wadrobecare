@@ -2,7 +2,7 @@ import Link from 'next/link'
 import { Plus, Pencil, Trash2 } from 'lucide-react'
 import { requireAdmin } from '@/lib/session'
 import { getMyPermissionCodes } from '@/lib/permissions'
-import { query, queryOne } from '@/lib/db-pg'
+import { query, num } from '@/lib/db-pg'
 import { AdminLayout } from '@/components/admin/admin-layout'
 import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
@@ -18,25 +18,45 @@ import {
 } from '@/components/ui/table'
 import { CouponActions } from '@/components/admin/coupon-actions'
 import { formatDate, formatNGN } from '@/lib/format'
+
 export const dynamic = 'force-dynamic'
 export const metadata = {
   title: 'Coupons',
   robots: { index: false, follow: false },
 }
+
 export default async function AdminCouponsPage({
   searchParams,
 }: {
   searchParams: Promise<{ q?: string }>
 }) {
-  const admin = await requireAdmin()
+  await requireAdmin()
   const perms = await getMyPermissionCodes()
   const { q } = await searchParams
-  const coupons = await query('SELECT * FROM "Coupon"')
+
+  const coupons = await query<any>(`
+    SELECT * FROM "Coupon"
+    ORDER BY "createdAt" DESC
+  `)
+
+  const now = new Date()
   const expiredCount = coupons.filter((c) => c.endsAt && new Date(c.endsAt) <= now).length
+  const activeCount = coupons.filter((c) => {
+    if (!c.active) return false
+    if (c.endsAt && new Date(c.endsAt) <= now) return false
+    if (c.startsAt && new Date(c.startsAt) > now) return false
+    return true
+  }).length
+
+  const visible = coupons.filter((c) => {
+    if (!q) return true
+    return (c.code ?? '').toLowerCase().includes(q.toLowerCase())
+  })
+
   return (
     <AdminLayout
       title="Coupons"
-      description={`${coupons.length} coupon${coupons.length === 1 ? '' : 's'} · ${activeCount} active · ${expiredCount} expired`}
+      description={`${visible.length} coupon${visible.length === 1 ? '' : 's'} · ${activeCount} active · ${expiredCount} expired`}
       permissions={perms}
       actions={
         <Button asChild size="sm">
@@ -81,7 +101,7 @@ export default async function AdminCouponsPage({
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {coupons.length === 0 ? (
+                {visible.length === 0 ? (
                   <TableRow>
                     <TableCell colSpan={8} className="py-16 text-center">
                       <p className="text-sm text-muted-foreground mb-4">
@@ -96,7 +116,7 @@ export default async function AdminCouponsPage({
                     </TableCell>
                   </TableRow>
                 ) : (
-                  coupons.map((c) => {
+                  visible.map((c) => {
                     const isExpired = c.endsAt ? new Date(c.endsAt) <= now : false
                     const isScheduled = c.startsAt ? new Date(c.startsAt) > now : false
                     const status = !c.active
@@ -124,7 +144,7 @@ export default async function AdminCouponsPage({
                             {c.type === 'PERCENTAGE'
                               ? `${c.value}%`
                               : c.type === 'FIXED'
-                                ? formatNGN(c.value)
+                                ? formatNGN(num(c.value))
                                 : 'Free shipping'}
                           </span>
                           <span className="text-xs text-muted-foreground ml-1.5">
@@ -132,13 +152,13 @@ export default async function AdminCouponsPage({
                           </span>
                         </TableCell>
                         <TableCell className="text-right tabular-nums">
-                          {c.minOrder ? formatNGN(c.minOrder) : '—'}
+                          {c.minOrder ? formatNGN(num(c.minOrder)) : '—'}
                         </TableCell>
                         <TableCell className="text-right tabular-nums">
-                          {c.maxDiscount ? formatNGN(c.maxDiscount) : '—'}
+                          {c.maxDiscount ? formatNGN(num(c.maxDiscount)) : '—'}
                         </TableCell>
                         <TableCell className="text-right tabular-nums">
-                          <span className="font-medium">{c.usedCount}</span>
+                          <span className="font-medium">{num(c.usedCount)}</span>
                           <span className="text-muted-foreground"> / {c.usageLimit ?? '∞'}</span>
                         </TableCell>
                         <TableCell>

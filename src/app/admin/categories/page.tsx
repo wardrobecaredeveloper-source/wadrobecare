@@ -1,9 +1,8 @@
 import Link from 'next/link'
-import { Plus, Star, MoreHorizontal } from 'lucide-react'
+import { Plus, Star } from 'lucide-react'
 import { requireAdmin } from '@/lib/session'
 import { getMyPermissionCodes } from '@/lib/permissions'
-import { query, queryOne } from '@/lib/db-pg'
-import { CATEGORY_SELECT_BASE } from '@/lib/queries'
+import { query, num } from '@/lib/db-pg'
 import { AdminLayout } from '@/components/admin/admin-layout'
 import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
@@ -31,19 +30,40 @@ export default async function AdminCategoriesPage({
 }: {
   searchParams: Promise<{ q?: string }>
 }) {
-  const admin = await requireAdmin()
+  await requireAdmin()
   const perms = await getMyPermissionCodes()
   const { q } = await searchParams
 
-  const categories = await query('SELECT * FROM "Category"')
+  // Fetch every category, plus parent name, product count, child count
+  const categories = await query<any>(`
+    SELECT
+      c.*,
+      p.name AS "parentName",
+      (SELECT COUNT(*)::int FROM "Product" pr WHERE pr."categoryId" = c.id) AS "productCount",
+      (SELECT COUNT(*)::int FROM "Category" ch WHERE ch."parentId" = c.id) AS "childCount"
+    FROM "Category" c
+    LEFT JOIN "Category" p ON c."parentId" = p.id
+    ORDER BY c."order" ASC, c.name ASC
+  `)
 
-  const topLevelCount = categories.filter((c) => !c.parentId).length
-  const featuredCount = categories.filter((c) => c.featured).length
+  // Apply search filter in memory so we can still display the full hierarchy
+  const visible = categories.filter((c) => {
+    if (!q) return true
+    const needle = q.toLowerCase()
+    return (
+      (c.name ?? '').toLowerCase().includes(needle) ||
+      (c.slug ?? '').toLowerCase().includes(needle) ||
+      (c.description ?? '').toLowerCase().includes(needle)
+    )
+  })
+
+  const topLevelCount = visible.filter((c) => !c.parentId).length
+  const featuredCount = visible.filter((c) => c.featured).length
 
   return (
     <AdminLayout
       title="Categories"
-      description={`${categories.length} categor${categories.length === 1 ? 'y' : 'ies'} · ${topLevelCount} top-level · ${featuredCount} featured`}
+      description={`${visible.length} categor${visible.length === 1 ? 'y' : 'ies'} · ${topLevelCount} top-level · ${featuredCount} featured`}
       permissions={perms}
       actions={
         <Button asChild size="sm">
@@ -89,7 +109,7 @@ export default async function AdminCategoriesPage({
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {categories.length === 0 ? (
+                {visible.length === 0 ? (
                   <TableRow>
                     <TableCell colSpan={8} className="py-16 text-center">
                       <p className="text-sm text-muted-foreground mb-4">
@@ -104,10 +124,10 @@ export default async function AdminCategoriesPage({
                     </TableCell>
                   </TableRow>
                 ) : (
-                  categories.map((c) => (
+                  visible.map((c) => (
                     <TableRow key={c.id}>
                       <TableCell className="pl-6 tabular-nums text-muted-foreground">
-                        {c.order}
+                        {c.order ?? 0}
                       </TableCell>
                       <TableCell>
                         <div className="flex items-center gap-2">
@@ -133,13 +153,17 @@ export default async function AdminCategoriesPage({
                         {c.slug}
                       </TableCell>
                       <TableCell className="text-sm">
-                        {c.parent ? c.parent.name : <span className="text-muted-foreground">—</span>}
+                        {c.parentName ? (
+                          c.parentName
+                        ) : (
+                          <span className="text-muted-foreground">—</span>
+                        )}
                       </TableCell>
                       <TableCell className="text-right tabular-nums">
-                        {c._count.products}
+                        {num(c.productCount)}
                       </TableCell>
                       <TableCell className="text-right tabular-nums">
-                        {c._count.children}
+                        {num(c.childCount)}
                       </TableCell>
                       <TableCell>
                         {c.active ? (
@@ -153,7 +177,14 @@ export default async function AdminCategoriesPage({
                         )}
                       </TableCell>
                       <TableCell className="pr-6 text-right">
-                        <CategoryActions category={c} />
+                        <CategoryActions
+                          category={{
+                            id: c.id,
+                            name: c.name,
+                            slug: c.slug,
+                            parentId: c.parentId ?? null,
+                          }}
+                        />
                       </TableCell>
                     </TableRow>
                   ))

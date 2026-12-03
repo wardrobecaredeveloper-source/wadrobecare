@@ -1,7 +1,7 @@
 import Link from 'next/link'
 import { requireAdmin } from '@/lib/session'
 import { getMyPermissionCodes } from '@/lib/permissions'
-import { query, queryOne } from '@/lib/db-pg'
+import { query } from '@/lib/db-pg'
 import { AdminLayout } from '@/components/admin/admin-layout'
 import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
@@ -39,21 +39,57 @@ export default async function AdminAuditPage({
 }: {
   searchParams: Promise<{ action?: string; entityType?: string; actorId?: string }>
 }) {
-  const admin = await requireAdmin()
+  await requireAdmin()
   const perms = await getMyPermissionCodes()
   const { action, entityType, actorId } = await searchParams
 
-  const logs = await query('SELECT * FROM "AuditLog"')
+  // Fetch logs with their actor (User who performed the action)
+  const logs = await query<any>(`
+    SELECT
+      al.*,
+      u.name AS "actorName",
+      u.email AS "actorEmail",
+      u.role AS "actorRole"
+    FROM "AuditLog" al
+    LEFT JOIN "User" u ON al."actorId" = u.id
+    ORDER BY al."createdAt" DESC
+    LIMIT 500
+  `)
+
+  // Apply filters in memory
+  const visible = logs.filter((l) => {
+    if (action && !(l.action ?? '').toLowerCase().includes(action.toLowerCase())) return false
+    if (entityType && !(l.entityType ?? '').toLowerCase().includes(entityType.toLowerCase())) return false
+    if (actorId && l.actorId !== actorId) return false
+    return true
+  })
+
+  // Distinct actions / entities — for the "Available filters" card at the bottom
+  const distinctActions = Array.from(
+    new Map(
+      logs
+        .filter((l) => l.action)
+        .map((l) => [l.action, l.action]),
+    ).values(),
+  ).map((a) => ({ action: a }))
+
+  const distinctEntities = Array.from(
+    new Map(
+      logs
+        .filter((l) => l.entityType)
+        .map((l) => [l.entityType, l.entityType]),
+    ).values(),
+  ).map((e) => ({ entityType: e }))
 
   return (
     <AdminLayout
       title="Audit Log"
-      description={`${logs.length} entr${logs.length === 1 ? 'y' : 'ies'} shown`}
+      description={`${visible.length} entr${visible.length === 1 ? 'y' : 'ies'} shown`}
       permissions={perms}
     >
       <div className="flex flex-col gap-6">
         <form className="flex flex-wrap gap-2" role="search">
-          <div className="relative flex-1 min-w-[180px] max-w-xs">
+          <div className="relative min-w-[180px] max-w-xs">
             <Input
               type="search"
               name="action"
@@ -101,65 +137,70 @@ export default async function AdminAuditPage({
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {logs.length === 0 ? (
+                {visible.length === 0 ? (
                   <TableRow>
                     <TableCell colSpan={5} className="py-16 text-center text-muted-foreground">
                       No audit entries match the filters.
                     </TableCell>
                   </TableRow>
                 ) : (
-                  logs.map((l) => (
-                    <TableRow key={l.id}>
-                      <TableCell className="pl-6 text-sm">
-                        <div className="flex flex-col">
-                          <span className="text-foreground">{formatDateShort(l.createdAt)}</span>
-                          <span className="text-xs text-muted-foreground">
-                            {new Date(l.createdAt).toLocaleTimeString('en-NG', {
-                              hour: '2-digit',
-                              minute: '2-digit',
-                            })}
-                          </span>
-                        </div>
-                      </TableCell>
-                      <TableCell>
-                        {l.actor ? (
-                          <div className="flex flex-col gap-1">
-                            <span className="text-sm font-medium">{l.actor.name ?? l.actor.email}</span>
-                            <Badge
-                              variant="outline"
-                              className={'text-[10px] w-fit ' + (ROLE_STYLES[l.actor.role] ?? '')}
-                            >
-                              {l.actor.role}
-                            </Badge>
+                  visible.map((l) => {
+                    const createdAt = l.createdAt instanceof Date ? l.createdAt : new Date(l.createdAt)
+                    return (
+                      <TableRow key={l.id}>
+                        <TableCell className="pl-6 text-sm">
+                          <div className="flex flex-col">
+                            <span className="text-foreground">{formatDateShort(createdAt)}</span>
+                            <span className="text-xs text-muted-foreground">
+                              {createdAt.toLocaleTimeString('en-NG', {
+                                hour: '2-digit',
+                                minute: '2-digit',
+                              })}
+                            </span>
                           </div>
-                        ) : (
-                          <span className="text-muted-foreground text-xs">Deleted user</span>
-                        )}
-                      </TableCell>
-                      <TableCell>
-                        <span className="font-mono text-xs px-2 py-1 rounded bg-secondary">
-                          {l.action}
-                        </span>
-                      </TableCell>
-                      <TableCell>
-                        {l.entityType ? (
-                          <div className="flex flex-col gap-1">
-                            <span className="text-xs font-medium">{l.entityType}</span>
-                            {l.entityId && (
-                              <span className="text-[11px] text-muted-foreground font-mono">
-                                {l.entityId.slice(0, 12)}…
+                        </TableCell>
+                        <TableCell>
+                          {l.actorName || l.actorEmail ? (
+                            <div className="flex flex-col gap-1">
+                              <span className="text-sm font-medium">
+                                {l.actorName ?? l.actorEmail}
                               </span>
-                            )}
-                          </div>
-                        ) : (
-                          <span className="text-muted-foreground text-sm">—</span>
-                        )}
-                      </TableCell>
-                      <TableCell className="pr-6 text-sm text-muted-foreground">
-                        <span title={l.description}>{l.description}</span>
-                      </TableCell>
-                    </TableRow>
-                  ))
+                              <Badge
+                                variant="outline"
+                                className={'text-[10px] w-fit ' + (ROLE_STYLES[l.actorRole] ?? '')}
+                              >
+                                {l.actorRole ?? '—'}
+                              </Badge>
+                            </div>
+                          ) : (
+                            <span className="text-muted-foreground text-xs">Deleted user</span>
+                          )}
+                        </TableCell>
+                        <TableCell>
+                          <span className="font-mono text-xs px-2 py-1 rounded bg-secondary">
+                            {l.action}
+                          </span>
+                        </TableCell>
+                        <TableCell>
+                          {l.entityType ? (
+                            <div className="flex flex-col gap-1">
+                              <span className="text-xs font-medium">{l.entityType}</span>
+                              {l.entityId && (
+                                <span className="text-[11px] text-muted-foreground font-mono">
+                                  {String(l.entityId).slice(0, 12)}…
+                                </span>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="text-muted-foreground text-sm">—</span>
+                          )}
+                        </TableCell>
+                        <TableCell className="pr-6 text-sm text-muted-foreground">
+                          <span title={l.description ?? ''}>{l.description ?? ''}</span>
+                        </TableCell>
+                      </TableRow>
+                    )
+                  })
                 )}
               </TableBody>
             </Table>

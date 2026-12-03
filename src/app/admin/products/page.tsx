@@ -3,8 +3,7 @@ import Link from 'next/link'
 import { Plus, Search } from 'lucide-react'
 import { requireAdmin } from '@/lib/session'
 import { getMyPermissionCodes } from '@/lib/permissions'
-import { query, queryOne } from '@/lib/db-pg'
-import { PRODUCT_SELECT_BASE, CATEGORY_SELECT_WITH_PARENT, CATEGORY_SELECT_BASE } from '@/lib/queries'
+import { query, queryOne, num } from '@/lib/db-pg'
 import { AdminLayout } from '@/components/admin/admin-layout'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -36,57 +35,132 @@ export default async function AdminProductsPage({
   const perms = await getMyPermissionCodes()
   const { q, page, status, category } = await searchParams
   const pageNum = Math.max(1, parseInt(page ?? '1') || 1)
-  const skip = (pageNum - 1) * PAGE_SIZE
+  const offset = (pageNum - 1) * PAGE_SIZE
 
-  const where = {
-    AND: [
-      q
-        ? {
-            OR: [
-              { name: { contains: q } },
-              { sku: { contains: q } },
-              { slug: { contains: q } },
-              { tags: { contains: q } },
-            ],
-          }
-        : {},
-      status === 'published' ? { published: true, status: { not: 'ARCHIVED' as ProductStatus } } : {},
-      status === 'draft' ? { published: false, status: { not: 'ARCHIVED' as ProductStatus } } : {},
-      status === 'featured' ? { featured: true, status: { not: 'ARCHIVED' as ProductStatus } } : {},
-      status === 'active' ? { status: 'ACTIVE' as ProductStatus } : {},
-      status === 'archived' ? { status: 'ARCHIVED' as ProductStatus } : {},
-      // Default view: hide ARCHIVED products so they only show in Trash
-      !status ? { status: { not: 'ARCHIVED' as ProductStatus } } : {},
-      category ? { categoryId: category } : {},
-    ],
+  // Build WHERE clause — mirror the original Prisma filter
+  const conditions: string[] = []
+  const params: any[] = []
+  let paramIdx = 1
+
+  if (q) {
+    conditions.push(
+      `(p.name ILIKE $${paramIdx} OR p.sku ILIKE $${paramIdx} OR p.slug ILIKE $${paramIdx} OR p.tags ILIKE $${paramIdx})`,
+    )
+    params.push(`%${q}%`)
+    paramIdx++
+  }
+  if (status === 'published') {
+    conditions.push(`p.published = true`)
+    conditions.push(`p.status <> 'ARCHIVED'`)
+  } else if (status === 'draft') {
+    conditions.push(`p.published = false`)
+    conditions.push(`p.status <> 'ARCHIVED'`)
+  } else if (status === 'featured') {
+    conditions.push(`p.featured = true`)
+    conditions.push(`p.status <> 'ARCHIVED'`)
+  } else if (status === 'active') {
+    conditions.push(`p.status = 'ACTIVE'`)
+  } else if (status === 'archived') {
+    conditions.push(`p.status = 'ARCHIVED'`)
+  } else {
+    // Default view: hide ARCHIVED products so they only show in Trash
+    conditions.push(`p.status <> 'ARCHIVED'`)
+  }
+  if (category) {
+    conditions.push(`p."categoryId" = $${paramIdx}`)
+    params.push(category)
+    paramIdx++
   }
 
-  const [products, totalCount] = await Promise.all([
-    query(`SELECT p.*, c.name as "categoryName", c.slug as "categorySlug", (SELECT COUNT(*) FROM "ProductImage" pi WHERE pi."productId" = p.id) as "imageCount", (SELECT string_agg(DISTINCT pv.size, ',') FROM "ProductVariant" pv WHERE pv."productId" = p.id) as "sizes" FROM "Product" p LEFT JOIN "Category" c ON p."categoryId" = c.id`),
-    queryOne('SELECT COUNT(*) as c FROM "Product"'),
+  const whereSql = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : ''
+
+  // Fetch products with first image, all variants, and category (with parent)
+  const productsQuery = `
+    SELECT
+      p.*,
+      c.name AS "categoryName",
+      c.slug AS "categorySlug",
+      cp.name AS "categoryParentName",
+      (
+        SELECT json_agg(json_build_object('url', pi.url, 'altText', pi."altText", 'position', pi.position, 'id', pi.id))
+        FROM "ProductImage" pi
+        WHERE pi."productId" = p.id
+        ORDER BY pi.position ASC
+        LIMIT 1
+      ) AS "firstImage",
+      (
+        SELECT json_agg(json_build_object('stock', pv.stock, 'lowStockThreshold', pv."lowStockThreshold"))
+        FROM "ProductVariant" pv
+        WHERE pv."productId" = p.id
+      ) AS "variants"
+    FROM "Product" p
+    LEFT JOIN "Category" c ON p."categoryId" = c.id
+    LEFT JOIN "Category" cp ON c."parentId" = cp.id
+    ${whereSql}
+    ORDER BY p."createdAt" DESC
+    LIMIT $${paramIdx} OFFSET $${paramIdx + 1}
+  `
+  params.push(PAGE_SIZE)
+  params.push(offset)
+
+  // Count query (without LIMIT/OFFSET)
+  const countParams = params.slice(0, paramIdx - 1)
+  const countQuery = `SELECT COUNT(*)::int as c FROM "Product" p ${whereSql}`
+
+  const [products, countRow] = await Promise.all([
+    query<any>(productsQuery, params),
+    queryOne<any>(countQuery, countParams),
   ])
 
+  const totalCount = num(countRow?.c)
   const totalPages = Math.max(1, Math.ceil(totalCount / PAGE_SIZE))
-  const categories = await query('SELECT * FROM "Category"')
 
-  // Flatten categories for the filter dropdown
-  const categoryOptions = categories.flatMap((c) => [
+  // Categories with their children — for the filter dropdown
+  const allCategories = await query<any>(`
+    SELECT c.id, c.name, c."parentId",
+      COALESCE(
+        json_agg(json_build_object('id', ch.id, 'name', ch.name)) FILTER (WHERE ch.id IS NOT NULL),
+        '[]'
+      ) AS children
+    FROM "Category" c
+    LEFT JOIN "Category" ch ON ch."parentId" = c.id
+    WHERE c."parentId" IS NULL
+    GROUP BY c.id, c.name, c."parentId"
+    ORDER BY c.name ASC
+  `)
+  const categoryOptions: { id: string; name: string }[] = allCategories.flatMap((c) => [
     { id: c.id, name: c.name },
-
+    ...(c.children || []).map((ch: any) => ({ id: ch.id, name: `${c.name} → ${ch.name}` })),
   ])
 
-  const myNotifications = await query('SELECT id, type, title, body, link, read, "createdAt" FROM "Notification" WHERE "recipientId" = $1 ORDER BY "createdAt" DESC LIMIT 20', [admin]);
+  const myNotifications = await query<any>(
+    'SELECT id, type, title, body, link, read, "createdAt" FROM "Notification" WHERE "recipientId" = $1 ORDER BY "createdAt" DESC LIMIT 20',
+    [admin],
+  )
   const notifs = myNotifications.map((n) => ({
     ...n,
-    createdAt: (n.createdAt instanceof Date ? n.createdAt.toISOString() : n.createdAt),
+    createdAt: n.createdAt instanceof Date ? n.createdAt.toISOString() : n.createdAt,
   }))
 
-  // Serialize for client
-  const serialized = products.map((p) => ({
-    ...p,
-    createdAt: (p.createdAt instanceof Date ? p.createdAt.toISOString() : p.createdAt),
-    categoryName: p.categoryName || 'Uncategorized',
-  }))
+  // Serialize for the ProductsTable component
+  // ProductsTable expects:
+  //   images: { url: string }[]
+  //   variants: { stock: number; lowStockThreshold: number }[]
+  //   category: { name: string; parent: { name: string } | null }
+  const serialized = products.map((p) => {
+    const firstImg = p.firstImage
+    return {
+      ...p,
+      createdAt: p.createdAt instanceof Date ? p.createdAt.toISOString() : p.createdAt,
+      categoryName: p.categoryName || 'Uncategorized',
+      category: {
+        name: p.categoryName || 'Uncategorized',
+        parent: p.categoryParentName ? { name: p.categoryParentName } : null,
+      },
+      images: firstImg ? [{ url: firstImg.url }] : [],
+      variants: Array.isArray(p.variants) ? p.variants : [],
+    }
+  })
 
   const emptyMsg = q
     ? `No products match "${q}".`

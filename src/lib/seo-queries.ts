@@ -17,6 +17,13 @@
 
 import { SERVICES } from '@/lib/services-data'
 import { query, queryOne } from '@/lib/db-pg'
+import {
+  categoryToRecord,
+  productToRecord,
+  serviceToRecord,
+  pageOverrideToRecord,
+  type SeoPageRecord,
+} from '@/lib/seo'
 
 export type SeoPageRow = SeoPageRecord & { score: number }
 

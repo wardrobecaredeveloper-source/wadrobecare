@@ -1,7 +1,7 @@
 import Link from 'next/link'
 import { requireAdmin } from '@/lib/session'
 import { getMyPermissionCodes } from '@/lib/permissions'
-import { query, queryOne } from '@/lib/db-pg'
+import { query } from '@/lib/db-pg'
 import { AdminLayout } from '@/components/admin/admin-layout'
 import { Card, CardContent } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
@@ -26,41 +26,92 @@ const STATUS_STYLES: Record<string, string> = {
 
 type SearchParams = Promise<{ status?: string }>
 
+function toISO(v: any): string | null {
+  if (v == null) return null
+  if (v instanceof Date) return v.toISOString()
+  if (typeof v === 'string') {
+    const d = new Date(v)
+    return isNaN(d.getTime()) ? v : d.toISOString()
+  }
+  return String(v)
+}
+
 export default async function AdminSalesPage({ searchParams }: { searchParams: SearchParams }) {
   await requireAdmin()
   const perms = await getMyPermissionCodes()
   const sp = await searchParams
   const statusFilter = sp.status || 'all'
 
-  const sales = await query('SELECT * FROM "Sale"')
+  // Fetch sales with items (json_agg) + creator (User)
+  const sales = await query<any>(`
+    SELECT
+      s.*,
+      COALESCE(
+        json_agg(json_build_object(
+          'id', si.id,
+          'productId', si."productId",
+          'pct', si.pct,
+          'reasonId', si."reasonId",
+          'note', si.note,
+          'flawPhotoUrl', si."flawPhotoUrl"
+        )) FILTER (WHERE si.id IS NOT NULL),
+        '[]'
+      ) AS items,
+      u.name AS "createdByName",
+      u.email AS "createdByEmail"
+    FROM "Sale" s
+    LEFT JOIN "SaleItem" si ON si."saleId" = s.id
+    LEFT JOIN "User" u ON u.id = s."createdById"
+    GROUP BY s.id, u.name, u.email
+    ORDER BY s."createdAt" DESC
+  `)
 
   const now = new Date()
-  const withEffectiveStatus = sales.map((s) => ({
-    ...s,
-    effectiveStatus: effectiveStatus({
-      id: s.id,
-      name: s.name,
-      kind: s.kind === 'CAMPAIGN' ? 'CAMPAIGN' : 'CLEARANCE',
-      status: s.status as any,
-      startsAt: (s.startsAt ? (s.startsAt instanceof Date ? (s.startsAt instanceof Date ? s.startsAt.toISOString() : s.startsAt) : s.startsAt) : null) ?? null,
-      endsAt: (s.endsAt ? (s.endsAt instanceof Date ? s.endsAt.toISOString() : s.endsAt) : null) ?? null,
-      endedAt: (s.endedAt ? (s.endedAt instanceof Date ? s.endedAt.toISOString() : s.endedAt) : null) ?? null,
-      pct: s.defaultPct,
-      items: s.items.map((it: any) => ({ productId: it.productId, pct: it.pct, reasonId: it.reasonId, note: it.note ?? '', flawPhotoUrl: it.flawPhotoUrl })),
-      home: s.home,
-      pins: s.pins ? JSON.parse(s.pins) : [],
-      allowFlawOnHome: s.allowFlawOnHome,
-      countdown: s.countdown,
-      bundleSavingOnSale: s.bundleSavingOnSale,
-      blockPromoCodes: s.blockPromoCodes,
-      headline: s.headline ?? '',
-      strip: s.subheadline ?? '',
-      announcement: s.announcement ?? '',
-      createdBy: s.createdById ?? '',
-      revision: s.revision,
-    }, now),
-    itemCount: s.items.length,
-  }))
+  const withEffectiveStatus = sales.map((s) => {
+    const items = Array.isArray(s.items) ? s.items : []
+    const effective = effectiveStatus(
+      {
+        id: s.id,
+        name: s.name,
+        kind: s.kind === 'CAMPAIGN' ? 'CAMPAIGN' : 'CLEARANCE',
+        status: s.status,
+        startsAt: toISO(s.startsAt),
+        endsAt: toISO(s.endsAt),
+        endedAt: toISO(s.endedAt),
+        pct: s.defaultPct ?? 0,
+        items: items.map((it: any) => ({
+          productId: it.productId,
+          pct: it.pct,
+          reasonId: it.reasonId,
+          note: it.note ?? '',
+          flawPhotoUrl: it.flawPhotoUrl,
+        })),
+        home: !!s.home,
+        pins: s.pins ? safeParsePins(s.pins) : [],
+        allowFlawOnHome: !!s.allowFlawOnHome,
+        countdown: !!s.countdown,
+        bundleSavingOnSale: !!s.bundleSavingOnSale,
+        blockPromoCodes: !!s.blockPromoCodes,
+        headline: s.headline ?? '',
+        strip: s.subheadline ?? '',
+        announcement: s.announcement ?? '',
+        createdBy: s.createdById ?? '',
+        revision: s.revision ?? 1,
+      },
+      now,
+    )
+    return {
+      ...s,
+      startsAt: toISO(s.startsAt),
+      endsAt: toISO(s.endsAt),
+      endedAt: toISO(s.endedAt),
+      createdAt: toISO(s.createdAt),
+      effectiveStatus: effective,
+      itemCount: items.length,
+      createdByName: s.createdByName ?? null,
+      createdByEmail: s.createdByEmail ?? null,
+    }
+  })
 
   const filtered = statusFilter === 'all'
     ? withEffectiveStatus
@@ -126,21 +177,25 @@ export default async function AdminSalesPage({ searchParams }: { searchParams: S
                       <div className="mt-1 flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
                         <span>{sale.itemCount} products</span>
                         <span>·</span>
-                        <span>{sale.defaultPct}% default discount</span>
-                        <span>·</span>
-                        <span>Starts {formatDateShort((sale.startsAt instanceof Date ? sale.startsAt.toISOString() : sale.startsAt))}</span>
+                        <span>{sale.defaultPct ?? 0}% default discount</span>
+                        {sale.startsAt && (
+                          <>
+                            <span>·</span>
+                            <span>Starts {formatDateShort(sale.startsAt)}</span>
+                          </>
+                        )}
                         {sale.endsAt && (
                           <>
                             <span>·</span>
-                            <span>Ends {formatDateShort(sale.endsAt.toISOString())}</span>
+                            <span>Ends {formatDateShort(sale.endsAt)}</span>
                           </>
                         )}
                         <span>·</span>
                         <span>{sale.home ? 'On homepage' : 'Not on homepage'}</span>
-                        {sale.createdBy && (
+                        {(sale.createdByName || sale.createdByEmail) && (
                           <>
                             <span>·</span>
-                            <span>by {sale.createdBy.name || sale.createdBy.email}</span>
+                            <span>by {sale.createdByName || sale.createdByEmail}</span>
                           </>
                         )}
                       </div>
@@ -154,4 +209,14 @@ export default async function AdminSalesPage({ searchParams }: { searchParams: S
       </div>
     </AdminLayout>
   )
+}
+
+function safeParsePins(s: string): string[] {
+  try {
+    const parsed = JSON.parse(s)
+    if (Array.isArray(parsed)) return parsed.map((x) => String(x))
+    return []
+  } catch {
+    return []
+  }
 }
