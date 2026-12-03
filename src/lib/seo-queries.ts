@@ -297,10 +297,10 @@ export async function getSeoRecordForEdit(type: string, id: string): Promise<Seo
   if (type === 'category') {
     let c: CategoryRow | null = null
     try {
-      c = await queryOne('SELECT * FROM "Category" LIMIT 1') as CategoryRow | null
+      c = await queryOne('SELECT * FROM "Category" WHERE id = $1', [id]) as CategoryRow | null
     } catch (e: any) {
       console.warn('[seo-queries] falling back to legacy category fetch:', e?.message?.slice(0, 100))
-      const r = await queryOne('SELECT * FROM "Category" LIMIT 1') as any
+      const r = await queryOne('SELECT * FROM "Category" WHERE id = $1', [id]) as any
       c = r ? { ...r, seoH1: null, seoIntroText: null, seoOgImage: null, noindex: false, inSitemap: true } : null
     }
     return c ? categoryToRecord(c) : null
@@ -308,10 +308,10 @@ export async function getSeoRecordForEdit(type: string, id: string): Promise<Seo
   if (type === 'product') {
     let p: ProductRow | null = null
     try {
-      p = await queryOne('SELECT * FROM "Product" LIMIT 1') as ProductRow | null
+      p = await queryOne('SELECT * FROM "Product" WHERE id = $1', [id]) as ProductRow | null
     } catch (e: any) {
       console.warn('[seo-queries] falling back to legacy product fetch:', e?.message?.slice(0, 100))
-      const r = await queryOne('SELECT * FROM "Product" LIMIT 1') as any
+      const r = await queryOne('SELECT * FROM "Product" WHERE id = $1', [id]) as any
       p = r ? { ...r, seoH1: null, noindex: false, inSitemap: true } : null
     }
     return p ? productToRecord(p) : null
@@ -319,7 +319,7 @@ export async function getSeoRecordForEdit(type: string, id: string): Promise<Seo
   if (type === 'service' || type === 'page') {
     let ov: OverrideRow[number] | null = null
     try {
-      ov = await queryOne('SELECT * FROM "SeoOverride" LIMIT 1') as OverrideRow[number] | null
+      ov = await queryOne('SELECT * FROM "SeoOverride" WHERE route = $1', [id]) as OverrideRow[number] | null
     } catch (e: any) {
       console.warn('[seo-queries] SeoOverride table missing, treating as no override:', e?.message?.slice(0, 100))
       ov = null

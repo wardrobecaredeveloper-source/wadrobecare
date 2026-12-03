@@ -22,8 +22,8 @@ export default async function EditCategoryPage({
   const { id } = await params
 
   const [category, parents] = await Promise.all([
-    queryOne('SELECT * FROM "Category" LIMIT 1'),
-    query('SELECT * FROM "Category"'),
+    queryOne<any>('SELECT * FROM "Category" WHERE id = $1', [id]),
+    query<any>('SELECT id, name, "parentId" FROM "Category" WHERE "parentId" IS NULL AND id <> $1 ORDER BY name ASC', [id]),
   ])
   if (!category) notFound()
 

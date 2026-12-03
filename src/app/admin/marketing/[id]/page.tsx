@@ -22,8 +22,21 @@ export default async function EditCampaignPage({
   const { id } = await params
 
   const [campaign, products] = await Promise.all([
-    queryOne('SELECT * FROM "Campaign" LIMIT 1'),
-    query('SELECT * FROM "Product"'),
+    queryOne<any>(
+      `
+      SELECT
+        c.*,
+        COALESCE((
+          SELECT json_agg(json_build_object('productId', cp."productId", 'displayOrder', cp."displayOrder", 'featured', cp.featured))
+          FROM "CampaignProduct" cp
+          WHERE cp."campaignId" = c.id
+        ), '[]') AS products
+      FROM "Campaign" c
+      WHERE c.id = $1
+      `,
+      [id],
+    ),
+    query<any>('SELECT id, name, slug, price FROM "Product" ORDER BY name ASC'),
   ])
   if (!campaign) notFound()
 
@@ -36,7 +49,7 @@ export default async function EditCampaignPage({
       <CampaignForm
         campaign={{
           ...campaign,
-          productIds: campaign.products.map((p) => p.productId),
+          productIds: (campaign.products || []).map((p: any) => p.productId),
         }}
         products={products}
       />

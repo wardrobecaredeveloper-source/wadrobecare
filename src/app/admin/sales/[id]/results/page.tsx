@@ -1,12 +1,11 @@
 import { notFound } from 'next/navigation'
 import { requireAdmin } from '@/lib/session'
 import { getMyPermissionCodes } from '@/lib/permissions'
-import { query, queryOne } from '@/lib/db-pg'
+import { query, queryOne, num } from '@/lib/db-pg'
 import { AdminLayout } from '@/components/admin/admin-layout'
 import { Card, CardContent } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { formatNGN } from '@/lib/format'
-import { PRODUCT_SELECT_BASE } from '@/lib/queries'
 
 export const dynamic = 'force-dynamic'
 
@@ -22,45 +21,103 @@ export default async function SaleResultsPage({ params }: { params: Params }) {
   const perms = await getMyPermissionCodes()
   const { id } = await params
 
-  const sale = await queryOne('SELECT * FROM "Sale" LIMIT 1')
+  // Fetch the sale with items (each item has product + variants + first image) and events
+  const sale = await queryOne<any>(
+    `
+    SELECT
+      s.*,
+      COALESCE((
+        SELECT json_agg(
+          json_build_object(
+            'id', si.id,
+            'productId', si."productId",
+            'pct', si.pct,
+            'product', json_build_object(
+              'id', p.id,
+              'name', p.name,
+              'slug', p.slug,
+              'price', p.price,
+              'images', COALESCE((
+                SELECT json_agg(json_build_object('url', pi.url))
+                FROM "ProductImage" pi
+                WHERE pi."productId" = p.id
+                ORDER BY pi.position ASC
+                LIMIT 1
+              ), '[]'),
+              'variants', COALESCE((
+                SELECT json_agg(json_build_object('stock', pv.stock))
+                FROM "ProductVariant" pv
+                WHERE pv."productId" = p.id
+              ), '[]')
+            )
+          )
+        )
+        FROM "SaleItem" si
+        LEFT JOIN "Product" p ON p.id = si."productId"
+        WHERE si."saleId" = s.id
+      ), '[]') AS items,
+      COALESCE((
+        SELECT json_agg(
+          json_build_object(
+            'id', se.id,
+            'text', se.text,
+            'createdAt', se."createdAt",
+            'actor', CASE WHEN au.id IS NOT NULL THEN json_build_object('name', au.name, 'email', au.email) ELSE NULL END
+          )
+          ORDER BY se."createdAt" DESC
+        )
+        FROM "SaleEvent" se
+        LEFT JOIN "User" au ON au.id = se."actorId"
+        WHERE se."saleId" = s.id
+      ), '[]') AS events
+    FROM "Sale" s
+    WHERE s.id = $1
+    `,
+    [id],
+  )
 
   if (!sale) notFound()
 
-  // Query order items that reference this sale's products to calculate performance.
-  // We match by product slug (since OrderItem stores a snapshot, not a FK to Sale).
-  // For a more robust approach, we'd add a saleId to OrderItem — but for now
-  // we use the order items created during the sale's active period.
-  const saleStart = sale.startsAt
-  const saleEnd = sale.endedAt ?? sale.endsAt ?? new Date()
+  const items: any[] = Array.isArray(sale.items) ? sale.items : []
+  const events: any[] = Array.isArray(sale.events) ? sale.events : []
+  const defaultPct = num(sale.defaultPct)
 
-  const orderItems = await query('SELECT * FROM "OrderItem"')
+  // Aggregate performance per product from all OrderItem rows.
+  const productIds = items.map((i) => `'${i.productId}'`).join(',')
+  let orderItems: any[] = []
+  if (productIds) {
+    orderItems = await query<any>(
+      `SELECT "productId", quantity, "totalPrice" FROM "OrderItem" WHERE "productId" IN (${productIds})`,
+    )
+  }
 
-  // Aggregate per product
   const productPerf = new Map<string, { unitsSold: number; revenue: number }>()
   for (const oi of orderItems) {
     const existing = productPerf.get(oi.productId) ?? { unitsSold: 0, revenue: 0 }
-    existing.unitsSold += oi.quantity
-    existing.revenue += oi.totalPrice
+    existing.unitsSold += num(oi.quantity)
+    existing.revenue += num(oi.totalPrice)
     productPerf.set(oi.productId, existing)
   }
 
-  const totalUnitsSold = orderItems.reduce((s, oi) => s + oi.quantity, 0)
-  const totalRevenue = orderItems.reduce((s, oi) => s + oi.totalPrice, 0)
+  const totalUnitsSold = orderItems.reduce((s, oi) => s + num(oi.quantity), 0)
+  const totalRevenue = orderItems.reduce((s, oi) => s + num(oi.totalPrice), 0)
 
   // Identify low stock and sold-out products
-  const lowStock = sale.items.filter((i) => {
-    const totalStock = i.product.variants.reduce((s, v) => s + v.stock, 0)
+  const lowStock = items.filter((i) => {
+    const variants: any[] = Array.isArray(i.product?.variants) ? i.product.variants : []
+    const totalStock = variants.reduce((s, v) => s + num(v.stock), 0)
     return totalStock > 0 && totalStock <= 5
   })
-  const soldOut = sale.items.filter((i) => {
-    const totalStock = i.product.variants.reduce((s, v) => s + v.stock, 0)
+  const soldOut = items.filter((i) => {
+    const variants: any[] = Array.isArray(i.product?.variants) ? i.product.variants : []
+    const totalStock = variants.reduce((s, v) => s + num(v.stock), 0)
     return totalStock === 0
   })
 
   return (
     <AdminLayout
       title={`${sale.name} — Results`}
-      description={`${sale.status} · ${sale.items.length} products`}
+      description={`${sale.status ?? ''} · ${items.length} products`}
       permissions={perms}
     >
       <div className="p-6 space-y-6">
@@ -109,23 +166,26 @@ export default async function SaleResultsPage({ params }: { params: Params }) {
                   </tr>
                 </thead>
                 <tbody>
-                  {sale.items.map((item) => {
+                  {items.map((item) => {
+                    const variants: any[] = Array.isArray(item.product?.variants) ? item.product.variants : []
                     const perf = productPerf.get(item.productId) ?? { unitsSold: 0, revenue: 0 }
-                    const totalStock = item.product.variants.reduce((s, v) => s + v.stock, 0)
-                    const pct = item.pct ?? sale.defaultPct
-                    const campaignPrice = Math.round((item.product.price * (1 - pct / 100)) / 50) * 50
+                    const totalStock = variants.reduce((s, v) => s + num(v.stock), 0)
+                    const pct = item.pct ?? defaultPct
+                    const productPrice = num(item.product?.price)
+                    const campaignPrice = Math.round((productPrice * (1 - pct / 100)) / 50) * 50
+                    const images: any[] = Array.isArray(item.product?.images) ? item.product.images : []
                     return (
                       <tr key={item.id} className="border-b last:border-0">
                         <td className="p-3">
                           <div className="flex items-center gap-2">
-                            {item.product.images[0] ? (
-                              <img src={item.product.images[0].url} alt={item.product.name} className="h-8 w-8 rounded object-cover" />
+                            {images[0] ? (
+                              <img src={images[0].url} alt={item.product?.name ?? ''} className="h-8 w-8 rounded object-cover" />
                             ) : <div className="h-8 w-8 rounded bg-muted" />}
-                            <span className="font-medium">{item.product.name}</span>
+                            <span className="font-medium">{item.product?.name ?? '—'}</span>
                           </div>
                         </td>
                         <td className="p-3 text-right tabular-nums text-muted-foreground line-through">
-                          {formatNGN(item.product.price)}
+                          {formatNGN(productPrice)}
                         </td>
                         <td className="p-3 text-right tabular-nums font-medium text-red-600">
                           {formatNGN(campaignPrice)}
@@ -159,13 +219,13 @@ export default async function SaleResultsPage({ params }: { params: Params }) {
         <div>
           <h3 className="font-display text-lg mb-3">Activity Log</h3>
           <div className="space-y-2 max-w-2xl">
-            {sale.events.length === 0 ? (
+            {events.length === 0 ? (
               <p className="text-sm text-muted-foreground py-4">No activity yet.</p>
             ) : (
-              sale.events.map((e) => (
+              events.map((e) => (
                 <div key={e.id} className="flex gap-3 border-b last:border-0 py-2">
                   <div className="text-xs text-muted-foreground whitespace-nowrap">
-                    {new Date(e.createdAt).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short' })}
+                    {(e.createdAt instanceof Date ? e.createdAt : new Date(e.createdAt)).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short' })}
                   </div>
                   <div className="text-sm flex-1">
                     {e.text}

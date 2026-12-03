@@ -21,7 +21,7 @@ export default async function EditBrandPage({
   const perms = await getMyPermissionCodes()
   const { id } = await params
 
-  const brand = await queryOne('SELECT * FROM "Brand" LIMIT 1')
+  const brand = await queryOne('SELECT * FROM "Brand" WHERE id = $1', [id])
   if (!brand) notFound()
 
   return (

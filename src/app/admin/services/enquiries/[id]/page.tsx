@@ -32,11 +32,23 @@ export default async function AdminServiceEnquiryDetailPage({ params }: { params
   const perms = await getMyPermissionCodes()
   const { id } = await params
 
-  const enquiry = await queryOne('SELECT * FROM "ServiceEnquiry" LIMIT 1')
+  const enquiry = await queryOne<any>(
+    `
+    SELECT
+      se.*,
+      CASE WHEN u.id IS NOT NULL THEN json_build_object('id', u.id, 'email', u.email) ELSE NULL END AS user,
+      CASE WHEN au.id IS NOT NULL THEN json_build_object('name', au.name, 'email', au.email) ELSE NULL END AS "assignedTo"
+    FROM "ServiceEnquiry" se
+    LEFT JOIN "User" u ON u.id = se."userId"
+    LEFT JOIN "User" au ON au.id = se."assignedToId"
+    WHERE se.id = $1
+    `,
+    [id],
+  )
 
   if (!enquiry) notFound()
 
-  const staffUsers = await query('SELECT * FROM "User"')
+  const staffUsers = await query('SELECT id, name, email, role FROM "User" WHERE role <> $1', ['CUSTOMER'])
 
   return (
     <AdminLayout

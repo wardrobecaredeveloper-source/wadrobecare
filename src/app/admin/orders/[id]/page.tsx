@@ -2,7 +2,7 @@ import { notFound } from 'next/navigation'
 import Link from 'next/link'
 import { requireAdmin } from '@/lib/session'
 import { getMyPermissionCodes } from '@/lib/permissions'
-import { query, queryOne } from '@/lib/db-pg'
+import { query, queryOne, num } from '@/lib/db-pg'
 import { AdminLayout } from '@/components/admin/admin-layout'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
@@ -34,6 +34,12 @@ const REFUND_STATUS_STYLES: Record<string, string> = {
   PARTIAL: 'bg-stone-100 text-stone-800 border-stone-200',
 }
 
+function toISO(v: any): string | null {
+  if (v == null) return null
+  if (v instanceof Date) return v.toISOString()
+  return typeof v === 'string' ? v : String(v)
+}
+
 export default async function AdminOrderDetailPage({
   params,
 }: {
@@ -43,16 +49,87 @@ export default async function AdminOrderDetailPage({
   const perms = await getMyPermissionCodes()
   const { id } = await params
 
-  const order = await queryOne('SELECT * FROM "Order" LIMIT 1')
+  // Fetch the order by id, with items, statusHistory, refunds, and user as JSON arrays.
+  const order = await queryOne<any>(
+    `
+    SELECT
+      o.*,
+      COALESCE((
+        SELECT json_agg(json_build_object(
+          'id', oi.id,
+          'productName', oi."productName",
+          'productSlug', oi."productSlug",
+          'productImage', oi."productImage",
+          'size', oi.size,
+          'sku', oi.sku,
+          'quantity', oi.quantity,
+          'unitPrice', oi."unitPrice",
+          'totalPrice', oi."totalPrice"
+        ) ORDER BY oi.id ASC)
+        FROM "OrderItem" oi WHERE oi."orderId" = o.id
+      ), '[]') AS items,
+      COALESCE((
+        SELECT json_agg(json_build_object(
+          'id', sh.id,
+          'status', sh.status,
+          'note', sh.note,
+          'createdAt', sh."createdAt"
+        ) ORDER BY sh."createdAt" ASC)
+        FROM "OrderStatusHistory" sh WHERE sh."orderId" = o.id
+      ), '[]') AS "statusHistory",
+      COALESCE((
+        SELECT json_agg(json_build_object(
+          'id', r.id,
+          'amount', r.amount,
+          'reason', r.reason,
+          'note', r.note,
+          'status', r.status,
+          'reference', r.reference,
+          'createdAt', r."createdAt"
+        ) ORDER BY r."createdAt" DESC)
+        FROM "Refund" r WHERE r."orderId" = o.id
+      ), '[]') AS refunds,
+      CASE WHEN u.id IS NOT NULL THEN json_build_object('id', u.id, 'name', u.name, 'email', u.email) ELSE NULL END AS "user",
+      CASE WHEN c.id IS NOT NULL THEN json_build_object('code', c.code) ELSE NULL END AS "coupon"
+    FROM "Order" o
+    LEFT JOIN "User" u ON u.id = o."userId"
+    LEFT JOIN "Coupon" c ON c.id = o."couponId"
+    WHERE o.id = $1
+    `,
+    [id],
+  )
 
   if (!order) notFound()
 
-  const reversedHistory = [...order.statusHistory].reverse()
+  // Coerce numeric fields (pg returns them as strings sometimes)
+  const orderData: any = {
+    ...order,
+    subtotal: num(order.subtotal),
+    deliveryFee: num(order.deliveryFee),
+    discount: num(order.discount),
+    tax: num(order.tax),
+    total: num(order.total),
+    items: (order.items || []).map((it: any) => ({
+      ...it,
+      unitPrice: num(it.unitPrice),
+      totalPrice: num(it.totalPrice),
+      quantity: num(it.quantity),
+    })),
+    statusHistory: order.statusHistory || [],
+    refunds: (order.refunds || []).map((r: any) => ({
+      ...r,
+      amount: num(r.amount),
+    })),
+    user: order.user,
+    coupon: order.coupon,
+  }
+
+  const reversedHistory = [...orderData.statusHistory].reverse()
 
   return (
     <AdminLayout
       title={order.orderNumber}
-      description={`${order.customerName} · ${formatNGN(order.total)} · placed ${formatDateShort(order.createdAt)}`}
+      description={`${order.customerName} · ${formatNGN(orderData.total)} · placed ${formatDateShort(order.createdAt)}`}
       permissions={perms}
       actions={
         <div className="flex items-center gap-2">
@@ -71,18 +148,18 @@ export default async function AdminOrderDetailPage({
             <div className="mt-2 flex flex-wrap gap-1.5">
               <OrderStatusBadge status={order.status} />
               <Badge variant="outline" className="capitalize">
-                {order.paymentStatus.toLowerCase()}
+                {(order.paymentStatus ?? '').toLowerCase()}
               </Badge>
             </div>
             <p className="text-xs text-muted-foreground mt-2">
-              Payment method: {order.paymentMethod.replace(/_/g, ' ')}
+              Payment method: {(order.paymentMethod ?? '').replace(/_/g, ' ')}
             </p>
           </Card>
           <Card className="p-4">
             <p className="label-uppercase text-muted-foreground">Placed</p>
             <p className="font-display text-base mt-2">{formatDate(order.createdAt)}</p>
             <p className="text-xs text-muted-foreground mt-1">
-              {new Date(order.createdAt).toLocaleTimeString('en-NG', {
+              {(order.createdAt instanceof Date ? order.createdAt : new Date(order.createdAt)).toLocaleTimeString('en-NG', {
                 hour: '2-digit',
                 minute: '2-digit',
               })}
@@ -90,62 +167,59 @@ export default async function AdminOrderDetailPage({
           </Card>
           <Card className="p-4">
             <p className="label-uppercase text-muted-foreground">Total</p>
-            <p className="font-display text-2xl mt-2">{formatNGN(order.total)}</p>
+            <p className="font-display text-2xl mt-2">{formatNGN(orderData.total)}</p>
           </Card>
         </div>
 
-        {/* Customer + Shipping */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          <Card>
-            <CardHeader className="border-b border-border">
-              <CardTitle className="font-display text-base">Customer</CardTitle>
-            </CardHeader>
-            <CardContent className="p-6 flex flex-col gap-1 text-sm">
-              <p className="font-medium">{order.customerName}</p>
-              <p className="text-muted-foreground">{order.email}</p>
-              {order.phone && <p className="text-muted-foreground">{order.phone}</p>}
-              {order.whatsappNumber && (
-                <p className="text-muted-foreground">WhatsApp: {order.whatsappNumber}</p>
-              )}
+        {/* Customer */}
+        <Card>
+          <CardHeader className="border-b border-border">
+            <CardTitle className="font-display text-base">Customer</CardTitle>
+          </CardHeader>
+          <CardContent className="p-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div>
+              <p className="label-uppercase text-[10px] text-muted-foreground/70">Name</p>
+              <p className="text-sm font-medium">{order.customerName ?? '—'}</p>
               {order.user && (
                 <Link
                   href={`/admin/customers/${order.user.id}`}
-                  className="text-xs underline mt-2"
+                  className="text-xs text-primary hover:underline"
                 >
                   View customer record →
                 </Link>
               )}
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader className="border-b border-border">
-              <CardTitle className="font-display text-base">Shipping Address</CardTitle>
-            </CardHeader>
-            <CardContent className="p-6 text-sm flex flex-col gap-1">
-              <p>{order.address}</p>
-              <p className="text-muted-foreground">
-                {order.city}, {order.state}
+            </div>
+            <div>
+              <p className="label-uppercase text-[10px] text-muted-foreground/70">Email</p>
+              <p className="text-sm font-medium truncate">{order.email ?? '—'}</p>
+            </div>
+            <div>
+              <p className="label-uppercase text-[10px] text-muted-foreground/70">Phone</p>
+              <p className="text-sm font-medium">{order.phone ?? '—'}</p>
+            </div>
+            <div>
+              <p className="label-uppercase text-[10px] text-muted-foreground/70">Address</p>
+              <p className="text-sm font-medium">
+                {order.address ?? '—'}, {order.city ?? '—'}, {order.state ?? '—'}
               </p>
-              {order.deliveryInstructions && (
-                <p className="text-xs text-muted-foreground mt-2 italic">
-                  "{order.deliveryInstructions}"
-                </p>
-              )}
-            </CardContent>
-          </Card>
-        </div>
+            </div>
+          </CardContent>
+        </Card>
 
-        {/* Tracking form */}
-        <TrackingForm
-          orderId={order.id}
-          initial={{
-            trackingNumber: order.trackingNumber,
-            trackingUrl: order.trackingUrl,
-            carrier: order.carrier,
-            internalNotes: order.internalNotes,
-          }}
-        />
+        {/* Tracking */}
+        <Card>
+          <CardHeader className="border-b border-border">
+            <CardTitle className="font-display text-base">Tracking</CardTitle>
+          </CardHeader>
+          <CardContent className="p-6">
+            <TrackingForm
+              orderId={order.id}
+              initialTrackingNumber={order.trackingNumber ?? ''}
+              initialTrackingUrl={order.trackingUrl ?? ''}
+              initialCarrier={order.carrier ?? ''}
+            />
+          </CardContent>
+        </Card>
 
         {/* Items */}
         <Card>
@@ -165,7 +239,7 @@ export default async function AdminOrderDetailPage({
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {order.items.map((it) => (
+                {orderData.items.map((it: any) => (
                   <TableRow key={it.id}>
                     <TableCell className="pl-6">
                       <div className="flex items-center gap-3">
@@ -228,22 +302,18 @@ export default async function AdminOrderDetailPage({
             <CardTitle className="font-display text-base">Totals</CardTitle>
           </CardHeader>
           <CardContent className="p-6 flex flex-col gap-2 text-sm">
-            <Row label="Subtotal" value={formatNGN(order.subtotal)} />
-            <Row label="Delivery fee" value={formatNGN(order.deliveryFee)} />
-            {order.discount > 0 && (
+            <Row label="Subtotal" value={formatNGN(orderData.subtotal)} />
+            <Row label="Delivery fee" value={formatNGN(orderData.deliveryFee)} />
+            {orderData.discount > 0 && (
               <Row
-                label={
-                  order.coupon
-                    ? `Coupon ${order.coupon.code}`
-                    : 'Discount'
-                }
-                value={'− ' + formatNGN(order.discount)}
+                label={order.coupon ? `Coupon ${order.coupon.code}` : 'Discount'}
+                value={'− ' + formatNGN(orderData.discount)}
               />
             )}
-            {order.tax > 0 && <Row label="Tax" value={formatNGN(order.tax)} />}
+            {orderData.tax > 0 && <Row label="Tax" value={formatNGN(orderData.tax)} />}
             <div className="border-t border-border mt-2 pt-2 flex items-center justify-between">
               <span className="font-medium">Total</span>
-              <span className="font-display text-lg">{formatNGN(order.total)}</span>
+              <span className="font-display text-lg">{formatNGN(orderData.total)}</span>
             </div>
           </CardContent>
         </Card>
@@ -260,7 +330,7 @@ export default async function AdminOrderDetailPage({
                 {reversedHistory.length === 0 ? (
                   <li className="text-sm text-muted-foreground">No status updates recorded.</li>
                 ) : (
-                  reversedHistory.map((h) => (
+                  reversedHistory.map((h: any) => (
                     <li key={h.id} className="flex flex-col gap-0.5">
                       <div className="flex items-center gap-2">
                         <span className="size-2 rounded-full bg-foreground -ml-[1.31rem] border border-background" />
@@ -268,7 +338,7 @@ export default async function AdminOrderDetailPage({
                       </div>
                       <p className="text-xs text-muted-foreground mt-0.5">
                         {formatDate(h.createdAt)} ·{' '}
-                        {new Date(h.createdAt).toLocaleTimeString('en-NG', {
+                        {(h.createdAt instanceof Date ? h.createdAt : new Date(h.createdAt)).toLocaleTimeString('en-NG', {
                           hour: '2-digit',
                           minute: '2-digit',
                         })}
@@ -286,15 +356,15 @@ export default async function AdminOrderDetailPage({
             <CardHeader className="border-b border-border">
               <CardTitle className="font-display text-base">Refunds</CardTitle>
               <CardDescription>
-                {order.refunds.length} refund{order.refunds.length === 1 ? '' : 's'}
+                {orderData.refunds.length} refund{orderData.refunds.length === 1 ? '' : 's'}
               </CardDescription>
             </CardHeader>
             <CardContent className="p-6">
-              {order.refunds.length === 0 ? (
+              {orderData.refunds.length === 0 ? (
                 <p className="text-sm text-muted-foreground">No refunds issued.</p>
               ) : (
                 <div className="flex flex-col gap-3">
-                  {order.refunds.map((r) => (
+                  {orderData.refunds.map((r: any) => (
                     <div key={r.id} className="border border-border rounded-md p-3 flex flex-col gap-1">
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-medium text-sm">{formatNGN(r.amount)}</span>

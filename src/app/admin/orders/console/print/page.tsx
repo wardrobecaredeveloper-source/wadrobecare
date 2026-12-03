@@ -38,7 +38,42 @@ export default async function PrintOrderPage({
   const { id, file, ship, cust, imgs } = await searchParams
   if (!id) notFound()
 
-  const order = await queryOne('SELECT * FROM "Order" LIMIT 1')
+  const order = await queryOne<any>(
+    `
+    SELECT
+      o.*,
+      COALESCE((
+        SELECT json_agg(json_build_object(
+          'id', oi.id,
+          'productName', oi."productName",
+          'productSlug', oi."productSlug",
+          'productImage', oi."productImage",
+          'size', oi.size,
+          'sku', oi.sku,
+          'quantity', oi.quantity,
+          'unitPrice', oi."unitPrice",
+          'totalPrice', oi."totalPrice"
+        ) ORDER BY oi.id ASC)
+        FROM "OrderItem" oi WHERE oi."orderId" = o.id
+      ), '[]') AS items,
+      COALESCE((
+        SELECT json_agg(json_build_object(
+          'id', p.id,
+          'reference', p.reference,
+          'amount', p.amount,
+          'status', p.status
+        ) ORDER BY p."createdAt" DESC)
+        FROM "Payment" p WHERE p."orderId" = o.id
+      ), '[]') AS payments,
+      COALESCE((
+        SELECT json_agg(json_build_object('id', n.id, 'body', n.body, 'pinned', n.pinned))
+        FROM "OrderNote" n WHERE n."orderId" = o.id
+      ), '[]') AS "orderNotes"
+    FROM "Order" o
+    WHERE o.id = $1
+    `,
+    [id],
+  )
   if (!order) notFound()
 
   const copies = {
@@ -52,9 +87,10 @@ export default async function PrintOrderPage({
     notFound()
   }
 
-  const payment = order.payments[0]
+  const payment = (order.payments || [])[0]
   const areaLabel = [order.city, order.state].filter(Boolean).join(', ')
-  const subtotal = order.items.reduce((s, it) => s + it.totalPrice, 0)
+  const items: any[] = Array.isArray(order.items) ? order.items : []
+  const subtotal = items.reduce((s: number, it: any) => s + Number(it.totalPrice ?? 0), 0)
   const isCod = order.paymentMethod === 'CASH_ON_DELIVERY'
   const codAmount = order.total
 
@@ -74,9 +110,9 @@ export default async function PrintOrderPage({
           <PrintSheet kind="file">
             <FileCopySheet
               order={order}
-              items={order.items}
+              items={items}
               payment={payment}
-              notes={order.orderNotes}
+              notes={order.orderNotes || []}
               areaLabel={areaLabel}
               subtotal={subtotal}
               includeImages={includeImages}
@@ -88,7 +124,7 @@ export default async function PrintOrderPage({
           <PrintSheet kind="ship">
             <ShippingCopySheet
               order={order}
-              items={order.items}
+              items={items}
               areaLabel={areaLabel}
               includeImages={includeImages}
               isCod={isCod}
@@ -101,7 +137,7 @@ export default async function PrintOrderPage({
           <PrintSheet kind="cust">
             <CustomerCopySheet
               order={order}
-              items={order.items}
+              items={items}
               payment={payment}
               areaLabel={areaLabel}
               subtotal={subtotal}

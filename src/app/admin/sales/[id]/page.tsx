@@ -1,10 +1,9 @@
 import { notFound } from 'next/navigation'
 import { requireAdmin } from '@/lib/session'
 import { getMyPermissionCodes } from '@/lib/permissions'
-import { query, queryOne } from '@/lib/db-pg'
+import { query, queryOne, num } from '@/lib/db-pg'
 import { AdminLayout } from '@/components/admin/admin-layout'
 import { SaleEditor } from './sale-editor'
-import { PRODUCT_SELECT_BASE, CATEGORY_SELECT_BASE } from '@/lib/queries'
 
 export const dynamic = 'force-dynamic'
 
@@ -15,56 +14,136 @@ export const metadata = {
 
 type Params = Promise<{ id: string }>
 
+function toISO(v: any): string | null {
+  if (v == null) return null
+  if (v instanceof Date) return v.toISOString()
+  return typeof v === 'string' ? v : String(v)
+}
+
 export default async function SaleDetailPage({ params }: { params: Params }) {
   await requireAdmin()
   const perms = await getMyPermissionCodes()
   const { id } = await params
 
-  const sale = await queryOne('SELECT * FROM "Sale" LIMIT 1')
+  // Fetch sale with items (each item has its product + first image + category name)
+  // and events (each event has its actor).
+  const sale = await queryOne<any>(
+    `
+    SELECT
+      s.*,
+      COALESCE(
+        (
+          SELECT json_agg(
+            json_build_object(
+              'id', si.id,
+              'productId', si."productId",
+              'pct', si.pct,
+              'reasonId', si."reasonId",
+              'reason', si.reason,
+              'note', si.note,
+              'flawPhotoUrl', si."flawPhotoUrl",
+              'normalPrice', si."normalPrice",
+              'salePrice', si."salePrice",
+              'product', json_build_object(
+                'id', p.id,
+                'name', p.name,
+                'slug', p.slug,
+                'price', p.price,
+                'images', COALESCE((
+                  SELECT json_agg(json_build_object('url', pi.url, 'altText', pi."altText"))
+                  FROM "ProductImage" pi
+                  WHERE pi."productId" = p.id
+                  ORDER BY pi.position ASC
+                  LIMIT 1
+                ), '[]'),
+                'category', CASE WHEN c.id IS NOT NULL THEN json_build_object('name', c.name) ELSE NULL END
+              )
+            )
+          )
+          FROM "SaleItem" si
+          LEFT JOIN "Product" p ON p.id = si."productId"
+          LEFT JOIN "Category" c ON c.id = p."categoryId"
+          WHERE si."saleId" = s.id
+        ),
+        '[]'
+      ) AS items,
+      COALESCE(
+        (
+          SELECT json_agg(
+            json_build_object(
+              'id', se.id,
+              'text', se.text,
+              'createdAt', se."createdAt",
+              'actor', CASE WHEN au.id IS NOT NULL THEN json_build_object('name', au.name, 'email', au.email) ELSE NULL END
+            )
+            ORDER BY se."createdAt" DESC
+          )
+          FROM "SaleEvent" se
+          LEFT JOIN "User" au ON au.id = se."actorId"
+          WHERE se."saleId" = s.id
+        ),
+        '[]'
+      ) AS events
+    FROM "Sale" s
+    WHERE s.id = $1
+    `,
+    [id],
+  )
 
   if (!sale) notFound()
 
   // Get deal reasons
-  const dealReasons = await query('SELECT * FROM "DealReason" WHERE active = true')
+  const dealReasons = await query<any>('SELECT * FROM "DealReason" WHERE active = true')
 
-  // Get deal settings
-  const dealSettings = await queryOne('SELECT * FROM "DealSettings" LIMIT 1') || {
-    roundTo: 50, minPercent: 5, maxPercent: 70, ownerOnlyAbove: 50,
-    homeMinItems: 3, homeMaxCards: 4, countdownHours: 72, urgentHours: 24,
+  // Get deal settings (singleton table)
+  const dealSettingsRow = await queryOne<any>('SELECT * FROM "DealSettings" LIMIT 1')
+  const dealSettings = dealSettingsRow ?? {
+    roundTo: 50,
+    minPercent: 5,
+    maxPercent: 70,
+    ownerOnlyAbove: 50,
+    homeMinItems: 3,
+    homeMaxCards: 4,
+    countdownHours: 72,
+    urgentHours: 24,
   }
 
-  // Serialise dates for client
-  const serialised = {
+  const items = Array.isArray(sale.items) ? sale.items : []
+  const events = Array.isArray(sale.events) ? sale.events : []
+
+  // Serialise dates for client (SaleEditor expects ISO strings)
+  const serialised: any = {
     ...sale,
-    startsAt: (sale.startsAt instanceof Date ? sale.startsAt.toISOString() : sale.startsAt),
-    endsAt: (sale.endsAt ? (sale.endsAt instanceof Date ? sale.endsAt.toISOString() : sale.endsAt) : null) ?? null,
-    endedAt: (sale.endedAt ? (sale.endedAt instanceof Date ? sale.endedAt.toISOString() : sale.endedAt) : null) ?? null,
-    createdAt: (sale.createdAt instanceof Date ? sale.createdAt.toISOString() : sale.createdAt),
-    updatedAt: sale.updatedAt.toISOString(),
-    items: sale.items.map((item) => ({
-      ...item,
-      product: {
-        ...item.product,
-        images: item.product.images.map((img) => ({ url: img.url, altText: img.altText })),
-      },
-    })),
-    events: sale.events.map((e) => ({
+    startsAt: toISO(sale.startsAt) ?? '',
+    endsAt: toISO(sale.endsAt),
+    endedAt: toISO(sale.endedAt),
+    createdAt: toISO(sale.createdAt) ?? '',
+    updatedAt: toISO(sale.updatedAt) ?? '',
+    defaultPct: num(sale.defaultPct),
+    revision: num(sale.revision),
+    items,
+    events: events.map((e: any) => ({
       ...e,
-      createdAt: (e.createdAt instanceof Date ? e.createdAt.toISOString() : e.createdAt),
+      createdAt: toISO(e.createdAt) ?? '',
     })),
   }
 
   return (
     <AdminLayout
       title={sale.name}
-      description={`${sale.status} · ${sale.items.length} products · ${sale.kind}`}
+      description={`${sale.status ?? ''} · ${items.length} products · ${sale.kind ?? ''}`}
       permissions={perms}
     >
       <SaleEditor
         sale={serialised}
-        dealReasons={dealReasons.map((r) => ({ id: r.id, label: r.label, type: r.type, returnRule: r.returnRule }))}
+        dealReasons={dealReasons.map((r) => ({
+          id: r.id,
+          label: r.label,
+          type: r.type,
+          returnRule: r.returnRule,
+        }))}
         dealSettings={dealSettings}
-        canApprove={perms.length === 0 || perms.includes('settings.manage')} // ADMIN has empty perms array
+        canApprove={perms.length === 0 || perms.includes('settings.manage')}
       />
     </AdminLayout>
   )

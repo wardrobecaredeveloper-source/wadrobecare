@@ -21,7 +21,7 @@ export default async function EditFaqPage({
   const perms = await getMyPermissionCodes()
   const { id } = await params
 
-  const faq = await queryOne('SELECT * FROM "FAQ" LIMIT 1')
+  const faq = await queryOne('SELECT * FROM "FAQ" WHERE id = $1', [id])
   if (!faq) notFound()
 
   return (

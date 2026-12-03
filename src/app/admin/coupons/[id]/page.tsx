@@ -21,7 +21,7 @@ export default async function EditCouponPage({
   const perms = await getMyPermissionCodes()
   const { id } = await params
 
-  const coupon = await queryOne('SELECT * FROM "Coupon" LIMIT 1')
+  const coupon = await queryOne('SELECT * FROM "Coupon" WHERE id = $1', [id])
   if (!coupon) notFound()
 
   return (

@@ -1,7 +1,7 @@
 import { notFound } from 'next/navigation'
 import { requireAdmin } from '@/lib/session'
 import { getMyPermissionCodes } from '@/lib/permissions'
-import { query, queryOne } from '@/lib/db-pg'
+import { queryOne } from '@/lib/db-pg'
 import { AdminLayout } from '@/components/admin/admin-layout'
 import { StaffForm } from '@/components/admin/forms/staff-form'
 
@@ -21,10 +21,12 @@ export default async function EditStaffPage({
   const perms = await getMyPermissionCodes()
   const { id } = await params
 
-  const staff = await queryOne('SELECT * FROM "User" LIMIT 1')
+  // Filter by id and exclude CUSTOMER role (only staff can be edited here)
+  const staff = await queryOne<any>(
+    `SELECT * FROM "User" WHERE id = $1 AND role <> 'CUSTOMER'`,
+    [id],
+  )
   if (!staff) notFound()
-  // Only allow editing staff (not customers)
-  if (staff.role === 'CUSTOMER') notFound()
 
   const canAssignAdmin = admin.role === 'ADMIN'
 

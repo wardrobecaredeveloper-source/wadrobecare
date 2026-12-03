@@ -2,9 +2,9 @@ import { notFound } from 'next/navigation'
 import { Phone, Mail, MapPin } from 'lucide-react'
 import { requireAdmin } from '@/lib/session'
 import { getMyPermissionCodes } from '@/lib/permissions'
-import { query, queryOne } from '@/lib/db-pg'
+import { query, queryOne, num } from '@/lib/db-pg'
 import { AdminLayout } from '@/components/admin/admin-layout'
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import {
   Table,
@@ -31,6 +31,12 @@ export const metadata = {
   robots: { index: false, follow: false },
 }
 
+function toISO(v: any): string | null {
+  if (v == null) return null
+  if (v instanceof Date) return v.toISOString()
+  return typeof v === 'string' ? v : String(v)
+}
+
 export default async function AdminCustomerDetailPage({
   params,
 }: {
@@ -40,23 +46,113 @@ export default async function AdminCustomerDetailPage({
   const perms = await getMyPermissionCodes()
   const { id } = await params
 
-  const [customer, auditEntries] = await Promise.all([
-    queryOne('SELECT * FROM "User" LIMIT 1'),
-    query('SELECT * FROM "AuditLog"'),
-  ])
+  // Fetch the customer with all relations as JSON arrays
+  const customer = await queryOne<any>(
+    `
+    SELECT
+      u.*,
+      COALESCE(
+        (
+          SELECT json_agg(
+            json_build_object(
+              'id', o.id,
+              'orderNumber', o."orderNumber",
+              'total', o.total,
+              'status', o.status,
+              'createdAt', o."createdAt",
+              'items', COALESCE((
+                SELECT json_agg(json_build_object('id', oi.id))
+                FROM "OrderItem" oi WHERE oi."orderId" = o.id
+              ), '[]')
+            )
+            ORDER BY o."createdAt" DESC
+          )
+          FROM "Order" o
+          WHERE o."userId" = u.id
+        ),
+        '[]'
+      ) AS orders,
+      COALESCE(
+        (
+          SELECT json_agg(json_build_object('id', a.id, 'fullName', a."fullName", 'phone', a.phone, 'address', a.address, 'landmark', a.landmark, 'city', a.city, 'state', a.state, 'isDefault', a."isDefault"))
+          FROM "Address" a
+          WHERE a."userId" = u.id
+        ),
+        '[]'
+      ) AS addresses,
+      COALESCE(
+        (
+          SELECT json_agg(
+            json_build_object(
+              'id', r.id,
+              'rating', r.rating,
+              'title', r.title,
+              'comment', r.comment,
+              'createdAt', r."createdAt",
+              'verified', r.verified,
+              'published', r.published,
+              'product', json_build_object('name', p.name)
+            )
+          )
+          FROM "Review" r
+          LEFT JOIN "Product" p ON p.id = r."productId"
+          WHERE r."userId" = u.id
+        ),
+        '[]'
+      ) AS reviews,
+      COALESCE(
+        (
+          SELECT json_agg(
+            json_build_object(
+              'id', cn.id,
+              'body', cn.body,
+              'pinned', cn.pinned,
+              'createdAt', cn."createdAt",
+              'author', CASE WHEN au.id IS NOT NULL THEN json_build_object('name', au.name) ELSE NULL END
+            )
+          )
+          FROM "CustomerNote" cn
+          LEFT JOIN "User" au ON au.id = cn."authorId"
+          WHERE cn."userId" = u.id
+        ),
+        '[]'
+      ) AS "customerNotes"
+    FROM "User" u
+    WHERE u.id = $1
+    `,
+    [id],
+  )
 
   if (!customer) notFound()
 
-  const validOrders = customer.orders.filter((o) => o.status !== 'CANCELLED')
-  const lifetimeSpend = validOrders.reduce((s, o) => s + o.total, 0)
-  const lastOrder = customer.orders[0] ?? null
+  // Audit entries for this user
+  const auditEntries = await query<any>(
+    `
+    SELECT al.*, u.name AS "actorName", u.role AS "actorRole"
+    FROM "AuditLog" al
+    LEFT JOIN "User" u ON al."actorId" = u.id
+    WHERE al."actorId" = $1
+    ORDER BY al."createdAt" DESC
+    LIMIT 100
+    `,
+    [id],
+  )
 
-  const serializedNotes = customer.customerNotes.map((n) => ({
+  const orders = Array.isArray(customer.orders) ? customer.orders : []
+  const addresses = Array.isArray(customer.addresses) ? customer.addresses : []
+  const reviews = Array.isArray(customer.reviews) ? customer.reviews : []
+  const customerNotes = Array.isArray(customer.customerNotes) ? customer.customerNotes : []
+
+  const validOrders = orders.filter((o: any) => o.status !== 'CANCELLED')
+  const lifetimeSpend = validOrders.reduce((s: number, o: any) => s + num(o.total), 0)
+  const lastOrder = orders[0] ?? null
+
+  const serializedNotes = customerNotes.map((n: any) => ({
     id: n.id,
-    body: n.body,
-    pinned: n.pinned,
+    body: n.body ?? '',
+    pinned: !!n.pinned,
     authorName: n.author?.name ?? 'Unknown',
-    createdAt: (n.createdAt instanceof Date ? n.createdAt.toISOString() : n.createdAt),
+    createdAt: toISO(n.createdAt) ?? '',
   }))
 
   return (
@@ -74,16 +170,16 @@ export default async function AdminCustomerDetailPage({
           </Card>
           <Card className="p-4">
             <p className="label-uppercase text-muted-foreground">Total Orders</p>
-            <p className="font-display text-3xl mt-2">{customer.orders.length}</p>
+            <p className="font-display text-3xl mt-2">{orders.length}</p>
           </Card>
           <Card className="p-4">
             <p className="label-uppercase text-muted-foreground">Last Order</p>
             <p className="font-display text-base mt-2">
-              {lastOrder ? formatDateShort(lastOrder.createdAt) : '—'}
+              {lastOrder ? formatDateShort(toISO(lastOrder.createdAt) ?? lastOrder.createdAt) : '—'}
             </p>
             {lastOrder && (
               <p className="text-xs text-muted-foreground mt-1">
-                {lastOrder.orderNumber} · {formatNGN(lastOrder.total)}
+                {lastOrder.orderNumber} · {formatNGN(num(lastOrder.total))}
               </p>
             )}
           </Card>
@@ -112,17 +208,17 @@ export default async function AdminCustomerDetailPage({
             </div>
             <div>
               <p className="label-uppercase text-[10px] text-muted-foreground/70">Joined</p>
-              <p className="text-sm font-medium">{formatDate(customer.createdAt)}</p>
+              <p className="text-sm font-medium">{formatDate(toISO(customer.createdAt) ?? customer.createdAt)}</p>
             </div>
           </CardContent>
         </Card>
 
         <Tabs defaultValue="orders">
           <TabsList className="flex flex-wrap h-auto">
-            <TabsTrigger value="orders">Orders ({customer.orders.length})</TabsTrigger>
-            <TabsTrigger value="addresses">Addresses ({customer.addresses.length})</TabsTrigger>
-            <TabsTrigger value="reviews">Reviews ({customer.reviews.length})</TabsTrigger>
-            <TabsTrigger value="notes">Notes ({customer.customerNotes.length})</TabsTrigger>
+            <TabsTrigger value="orders">Orders ({orders.length})</TabsTrigger>
+            <TabsTrigger value="addresses">Addresses ({addresses.length})</TabsTrigger>
+            <TabsTrigger value="reviews">Reviews ({reviews.length})</TabsTrigger>
+            <TabsTrigger value="notes">Notes ({customerNotes.length})</TabsTrigger>
             <TabsTrigger value="activity">Activity ({auditEntries.length})</TabsTrigger>
           </TabsList>
 
@@ -141,27 +237,27 @@ export default async function AdminCustomerDetailPage({
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {customer.orders.length === 0 ? (
+                    {orders.length === 0 ? (
                       <TableRow>
                         <TableCell colSpan={5} className="py-12 text-center text-muted-foreground">
                           No orders yet.
                         </TableCell>
                       </TableRow>
                     ) : (
-                      customer.orders.map((o) => (
+                      orders.map((o: any) => (
                         <TableRow key={o.id}>
                           <TableCell className="pl-6 font-mono text-sm">{o.orderNumber}</TableCell>
                           <TableCell className="text-right tabular-nums">
-                            {o.items.length}
+                            {Array.isArray(o.items) ? o.items.length : 0}
                           </TableCell>
                           <TableCell className="text-right tabular-nums">
-                            {formatNGN(o.total)}
+                            {formatNGN(num(o.total))}
                           </TableCell>
                           <TableCell>
                             <OrderStatusBadge status={o.status} />
                           </TableCell>
                           <TableCell className="pr-6 text-right text-sm text-muted-foreground">
-                            {formatDateShort(o.createdAt)}
+                            {formatDateShort(toISO(o.createdAt) ?? o.createdAt)}
                           </TableCell>
                         </TableRow>
                       ))
@@ -175,7 +271,7 @@ export default async function AdminCustomerDetailPage({
           {/* Addresses */}
           <TabsContent value="addresses">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {customer.addresses.length === 0 ? (
+              {addresses.length === 0 ? (
                 <Card>
                   <CardContent className="p-8 text-center text-muted-foreground">
                     <MapPin className="size-6 mx-auto mb-2 opacity-50" />
@@ -183,21 +279,21 @@ export default async function AdminCustomerDetailPage({
                   </CardContent>
                 </Card>
               ) : (
-                customer.addresses.map((a) => (
+                addresses.map((a: any) => (
                   <Card key={a.id}>
                     <CardContent className="p-4 flex flex-col gap-1">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="font-medium text-sm">{a.fullName}</span>
+                        <span className="font-medium text-sm">{a.fullName ?? '—'}</span>
                         {a.isDefault && (
                           <Badge variant="outline" className="bg-emerald-50 text-emerald-900 border-emerald-200">
                             Default
                           </Badge>
                         )}
                       </div>
-                      <p className="text-sm">{a.phone}</p>
+                      <p className="text-sm">{a.phone ?? '—'}</p>
                       <p className="text-sm text-muted-foreground">
-                        {a.address}{a.landmark ? `, ${a.landmark}` : ''}<br />
-                        {a.city}, {a.state}
+                        {a.address ?? '—'}{a.landmark ? `, ${a.landmark}` : ''}<br />
+                        {a.city ?? '—'}, {a.state ?? '—'}
                       </p>
                     </CardContent>
                   </Card>
@@ -209,18 +305,18 @@ export default async function AdminCustomerDetailPage({
           {/* Reviews */}
           <TabsContent value="reviews">
             <div className="flex flex-col gap-3">
-              {customer.reviews.length === 0 ? (
+              {reviews.length === 0 ? (
                 <Card>
                   <CardContent className="p-8 text-center text-muted-foreground">
                     No reviews yet.
                   </CardContent>
                 </Card>
               ) : (
-                customer.reviews.map((r) => (
+                reviews.map((r: any) => (
                   <Card key={r.id}>
                     <CardContent className="p-4 flex flex-col gap-1">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="font-medium text-sm">{r.product.name}</span>
+                        <span className="font-medium text-sm">{r.product?.name ?? '—'}</span>
                         <Badge variant="outline" className="text-xs">
                           {r.rating} ★
                         </Badge>
@@ -230,7 +326,7 @@ export default async function AdminCustomerDetailPage({
                         <p className="text-sm text-muted-foreground">{r.comment}</p>
                       )}
                       <p className="text-xs text-muted-foreground mt-1">
-                        {formatDateShort(r.createdAt)}
+                        {formatDateShort(toISO(r.createdAt) ?? r.createdAt)}
                         {r.verified ? ' · verified' : ''}
                         {!r.published ? ' · hidden' : ''}
                       </p>
@@ -273,7 +369,7 @@ export default async function AdminCustomerDetailPage({
                             <div className="flex flex-col">
                               <span>{formatDateShort(l.createdAt)}</span>
                               <span className="text-xs text-muted-foreground">
-                                {new Date(l.createdAt).toLocaleTimeString('en-NG', {
+                                {(l.createdAt instanceof Date ? l.createdAt : new Date(l.createdAt)).toLocaleTimeString('en-NG', {
                                   hour: '2-digit',
                                   minute: '2-digit',
                                 })}
@@ -281,10 +377,10 @@ export default async function AdminCustomerDetailPage({
                             </div>
                           </TableCell>
                           <TableCell className="text-sm">
-                            {l.actor?.name ?? 'Unknown'}
-                            {l.actor?.role && (
+                            {l.actorName ?? 'Unknown'}
+                            {l.actorRole && (
                               <Badge variant="outline" className="ml-1.5 text-[10px]">
-                                {l.actor.role}
+                                {l.actorRole}
                               </Badge>
                             )}
                           </TableCell>
@@ -294,7 +390,7 @@ export default async function AdminCustomerDetailPage({
                             </span>
                           </TableCell>
                           <TableCell className="pr-6 text-sm text-muted-foreground">
-                            {l.description}
+                            {l.description ?? ''}
                           </TableCell>
                         </TableRow>
                       ))
