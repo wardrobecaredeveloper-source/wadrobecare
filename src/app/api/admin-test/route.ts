@@ -112,29 +112,72 @@ export async function GET() {
     result.saleDetailExact = { ok: false, error: e?.message?.slice(0, 500), stack: e?.stack?.slice(0, 800) };
   }
 
-  // Test with a real sale ID
+  // Test the full sales page flow — simulate what /admin/sales/[id] does
   try {
     const realSales = await query<any>('SELECT id FROM "Sale" LIMIT 1');
     const realId = realSales[0]?.id;
-    result.realSaleId = realId;
     if (realId) {
-      const s = await queryOne<any>(
+      // 1. Run the page's main query
+      const sale = await queryOne<any>(
         `
         SELECT
           s.*,
           COALESCE((
-            SELECT json_agg(json_build_object('id', si.id, 'productId', si."productId"))
-            FROM "SaleItem" si WHERE si."saleId" = s.id
-          ), '[]') AS items
+            SELECT json_agg(
+              json_build_object(
+                'id', si.id, 'productId', si."productId", 'pct', si.pct,
+                'reasonId', si."reasonId", 'reason', si.reason, 'note', si.note,
+                'flawPhotoUrl', si."flawPhotoUrl",
+                'normalPrice', si."normalPrice", 'salePrice', si."salePrice",
+                'product', json_build_object(
+                  'id', p.id, 'name', p.name, 'slug', p.slug, 'price', p.price,
+                  'firstImageUrl', img."firstImageUrl",
+                  'category', CASE WHEN c.id IS NOT NULL THEN json_build_object('name', c.name) ELSE NULL END
+                )
+              )
+            )
+            FROM "SaleItem" si
+            LEFT JOIN "Product" p ON p.id = si."productId"
+            LEFT JOIN "Category" c ON c.id = p."categoryId"
+            LEFT JOIN LATERAL (
+              SELECT pi.url AS "firstImageUrl"
+              FROM "ProductImage" pi
+              WHERE pi."productId" = p.id
+              ORDER BY pi.position ASC
+              LIMIT 1
+            ) img ON true
+            WHERE si."saleId" = s.id
+          ), '[]') AS items,
+          COALESCE((
+            SELECT json_agg(json_build_object('id', se.id, 'text', se.text, 'createdAt', se."createdAt", 'actor', CASE WHEN au.id IS NOT NULL THEN json_build_object('name', au.name, 'email', au.email) ELSE NULL END) ORDER BY se."createdAt" DESC)
+            FROM "SaleEvent" se
+            LEFT JOIN "User" au ON au.id = se."actorId"
+            WHERE se."saleId" = s.id
+          ), '[]') AS events
         FROM "Sale" s
         WHERE s.id = $1
         `,
         [realId],
       );
-      result.realSaleDetail = { ok: true, found: !!s, itemCount: (s as any)?.items?.length };
+      // 2. Run the page's side queries
+      const dealReasons = await query<any>('SELECT * FROM "DealReason" WHERE active = true');
+      const dealSettings = await queryOne<any>('SELECT * FROM "DealSettings" LIMIT 1');
+      result.salePageFull = {
+        ok: true,
+        saleFound: !!sale,
+        saleName: sale?.name,
+        saleKind: sale?.kind,
+        saleStatus: sale?.status,
+        saleItemsCount: Array.isArray(sale?.items) ? sale.items.length : 'no items array',
+        saleEventsCount: Array.isArray(sale?.events) ? sale.events.length : 'no events array',
+        dealReasonsCount: dealReasons.length,
+        dealSettingsFound: !!dealSettings,
+      };
+    } else {
+      result.salePageFull = { ok: true, noSales: true };
     }
   } catch (e: any) {
-    result.realSaleDetail = { ok: false, error: e?.message?.slice(0, 500) };
+    result.salePageFull = { ok: false, error: e?.message?.slice(0, 500), stack: e?.stack?.slice(0, 800) };
   }
 
   return NextResponse.json(result, { status: 200 });
