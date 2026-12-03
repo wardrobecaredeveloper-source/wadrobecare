@@ -112,6 +112,42 @@ export async function GET() {
     result.saleDetailExact = { ok: false, error: e?.message?.slice(0, 500), stack: e?.stack?.slice(0, 800) };
   }
 
+  // Test the customer page with a real user ID
+  try {
+    const realUsers = await query<any>('SELECT id FROM "User" LIMIT 1');
+    const realUserId = realUsers[0]?.id;
+    if (realUserId) {
+      const c = await queryOne<any>(
+        `
+        SELECT
+          u.*,
+          COALESCE((
+            SELECT json_agg(json_build_object('id', o.id, 'orderNumber', o."orderNumber", 'total', o.total, 'status', o.status, 'createdAt', o."createdAt", 'items', COALESCE((SELECT json_agg(json_build_object('id', oi.id)) FROM "OrderItem" oi WHERE oi."orderId" = o.id), '[]')))
+            FROM "Order" o WHERE o."userId" = u.id
+          ), '[]') AS orders,
+          COALESCE((SELECT json_agg(json_build_object('id', a.id, 'fullName', a."fullName", 'phone', a.phone, 'address', a.address, 'landmark', a.landmark, 'city', a.city, 'state', a.state, 'isDefault', a."isDefault")) FROM "Address" a WHERE a."userId" = u.id), '[]') AS addresses,
+          COALESCE((SELECT json_agg(json_build_object('id', r.id, 'rating', r.rating, 'title', r.title, 'comment', r.comment, 'createdAt', r."createdAt", 'verified', r.verified, 'published', r.published, 'product', json_build_object('name', p.name)) FROM "Review" r LEFT JOIN "Product" p ON p.id = r."productId" WHERE r."userId" = u.id), '[]') AS reviews,
+          COALESCE((SELECT json_agg(json_build_object('id', cn.id, 'body', cn.body, 'pinned', cn.pinned, 'createdAt', cn."createdAt", 'author', CASE WHEN au.id IS NOT NULL THEN json_build_object('name', au.name) ELSE NULL END)) FROM "CustomerNote" cn LEFT JOIN "User" au ON au.id = cn."authorId" WHERE cn."customerId" = u.id), '[]') AS "customerNotes"
+        FROM "User" u
+        WHERE u.id = $1
+        `,
+        [realUserId],
+      );
+      result.realCustomerDetail = {
+        ok: true,
+        userId: realUserId,
+        found: !!c,
+        userName: c?.name,
+        ordersCount: Array.isArray(c?.orders) ? c.orders.length : 'no orders',
+        addressesCount: Array.isArray(c?.addresses) ? c.addresses.length : 'no addresses',
+        reviewsCount: Array.isArray(c?.reviews) ? c.reviews.length : 'no reviews',
+        notesCount: Array.isArray(c?.customerNotes) ? c.customerNotes.length : 'no notes',
+      };
+    }
+  } catch (e: any) {
+    result.realCustomerDetail = { ok: false, error: e?.message?.slice(0, 500), stack: e?.stack?.slice(0, 800) };
+  }
+
   // Test the full sales page flow — simulate what /admin/sales/[id] does
   try {
     const realSales = await query<any>('SELECT id FROM "Sale" LIMIT 1');
