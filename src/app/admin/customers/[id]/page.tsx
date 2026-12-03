@@ -113,7 +113,7 @@ export default async function AdminCustomerDetailPage({
           )
           FROM "CustomerNote" cn
           LEFT JOIN "User" au ON au.id = cn."authorId"
-          WHERE cn."userId" = u.id
+          WHERE cn."customerId" = u.id
         ),
         '[]'
       ) AS "customerNotes"

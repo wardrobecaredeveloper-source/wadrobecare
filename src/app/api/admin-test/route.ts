@@ -48,27 +48,92 @@ export async function GET() {
     }
   }
 
-  // Test the sales detail query
+  // Test the sales detail query — EXACT same as the page
   try {
     const s = await queryOne<any>(
       `
-      SELECT s.*,
+      SELECT
+        s.*,
         COALESCE((
-          SELECT json_agg(json_build_object('id', si.id, 'productId', si."productId"))
-          FROM "SaleItem" si WHERE si."saleId" = s.id
+          SELECT json_agg(
+            json_build_object(
+              'id', si.id,
+              'productId', si."productId",
+              'pct', si.pct,
+              'reasonId', si."reasonId",
+              'reason', si.reason,
+              'note', si.note,
+              'flawPhotoUrl', si."flawPhotoUrl",
+              'normalPrice', si."normalPrice",
+              'salePrice', si."salePrice",
+              'product', json_build_object(
+                'id', p.id,
+                'name', p.name,
+                'slug', p.slug,
+                'price', p.price,
+                'images', COALESCE((
+                  SELECT json_agg(json_build_object('url', pi.url, 'altText', pi."altText"))
+                  FROM "ProductImage" pi
+                  WHERE pi."productId" = p.id
+                  ORDER BY pi.position ASC
+                  LIMIT 1
+                ), '[]'),
+                'category', CASE WHEN c.id IS NOT NULL THEN json_build_object('name', c.name) ELSE NULL END
+              )
+            )
+          )
+          FROM "SaleItem" si
+          LEFT JOIN "Product" p ON p.id = si."productId"
+          LEFT JOIN "Category" c ON c.id = p."categoryId"
+          WHERE si."saleId" = s.id
         ), '[]') AS items,
         COALESCE((
-          SELECT json_agg(json_build_object('id', se.id))
-          FROM "SaleEvent" se WHERE se."saleId" = s.id
+          SELECT json_agg(
+            json_build_object(
+              'id', se.id,
+              'text', se.text,
+              'createdAt', se."createdAt",
+              'actor', CASE WHEN au.id IS NOT NULL THEN json_build_object('name', au.name, 'email', au.email) ELSE NULL END
+            )
+            ORDER BY se."createdAt" DESC
+          )
+          FROM "SaleEvent" se
+          LEFT JOIN "User" au ON au.id = se."actorId"
+          WHERE se."saleId" = s.id
         ), '[]') AS events
       FROM "Sale" s
       WHERE s.id = $1
       `,
       ['abc123'],
     );
-    result.saleDetail = { ok: true, found: !!s };
+    result.saleDetailExact = { ok: true, found: !!s };
   } catch (e: any) {
-    result.saleDetail = { ok: false, error: e?.message?.slice(0, 500), stack: e?.stack?.slice(0, 800) };
+    result.saleDetailExact = { ok: false, error: e?.message?.slice(0, 500), stack: e?.stack?.slice(0, 800) };
+  }
+
+  // Test with a real sale ID
+  try {
+    const realSales = await query<any>('SELECT id FROM "Sale" LIMIT 1');
+    const realId = realSales[0]?.id;
+    result.realSaleId = realId;
+    if (realId) {
+      const s = await queryOne<any>(
+        `
+        SELECT
+          s.*,
+          COALESCE((
+            SELECT json_agg(json_build_object('id', si.id, 'productId', si."productId"))
+            FROM "SaleItem" si WHERE si."saleId" = s.id
+          ), '[]') AS items
+        FROM "Sale" s
+        WHERE s.id = $1
+        `,
+        [realId],
+      );
+      result.realSaleDetail = { ok: true, found: !!s, itemCount: (s as any)?.items?.length };
+    }
+  } catch (e: any) {
+    result.realSaleDetail = { ok: false, error: e?.message?.slice(0, 500) };
   }
 
   return NextResponse.json(result, { status: 200 });
