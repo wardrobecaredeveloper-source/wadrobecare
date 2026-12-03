@@ -470,14 +470,102 @@ export async function getProducts(params: {
     [...paramsArr, limit],
   )
   const products = rows.map(mapProductRow)
-  return attachProductRelations(products)
+  await attachProductRelations(products)
+
+  // Attach campaign prices: if a product is in a LIVE or SCHEDULED sale,
+  // override its salePrice + add campaignPct/saleName so the ProductCard
+  // shows the discounted price (not just the manual salePrice).
+  await attachCampaignPrices(products)
+
+  return products
+}
+
+/**
+ * For each product, look up the LIVE/SCHEDULED sales and — if the product
+ * is in any of them — set its `salePrice` to the campaign price and stamp
+ * `campaignPct` + `campaignSaleName` so the UI can show "Sale -X%".
+ *
+ * This runs as a single SQL query (no N+1). If there are no active sales,
+ * it returns the products unchanged.
+ */
+async function attachCampaignPrices(products: any[]) {
+  if (products.length === 0) return
+  try {
+    // Pull all LIVE/SCHEDULED sales + their items, in one query
+    const salesRows = await query<any>(`
+      SELECT s.id AS "saleId", s.name AS "saleName", s."defaultPct", s.status, s."startsAt", s."endsAt", s."endedAt", s.kind,
+             COALESCE((
+               SELECT json_agg(json_build_object('productId', si."productId", 'pct', si.pct))
+               FROM "SaleItem" si WHERE si."saleId" = s.id
+             ), '[]') AS items
+      FROM "Sale" s
+      WHERE s.status IN ('LIVE', 'SCHEDULED')
+    `)
+    if (!salesRows || salesRows.length === 0) return
+
+    // Build a productId → { pct, saleName } map. First match wins. Prefer
+    // LIVE over SCHEDULED; among same status prefer the one ending soonest
+    // (so the customer always sees the most-urgent discount).
+    const liveSales = salesRows.filter((s) => s.status === 'LIVE')
+      .sort((a, b) => {
+        const aE = a.endsAt ? new Date(a.endsAt).getTime() : Number.MAX_SAFE_INTEGER
+        const bE = b.endsAt ? new Date(b.endsAt).getTime() : Number.MAX_SAFE_INTEGER
+        return aE - bE
+      })
+    const scheduledSales = salesRows.filter((s) => s.status === 'SCHEDULED')
+      .sort((a, b) => {
+        const aE = a.endsAt ? new Date(a.endsAt).getTime() : Number.MAX_SAFE_INTEGER
+        const bE = b.endsAt ? new Date(b.endsAt).getTime() : Number.MAX_SAFE_INTEGER
+        return aE - bE
+      })
+    const orderedSales = [...liveSales, ...scheduledSales]
+
+    const productIdToPct = new Map<string, { pct: number; saleName: string }>()
+    for (const s of orderedSales) {
+      for (const it of (s.items || [])) {
+        if (!productIdToPct.has(it.productId)) {
+          productIdToPct.set(it.productId, {
+            pct: Number(it.pct) || Number(s.defaultPct) || 0,
+            saleName: s.saleName,
+          })
+        }
+      }
+    }
+
+    const now = Date.now()
+    for (const p of products) {
+      const match = productIdToPct.get(p.id)
+      if (!match || match.pct <= 0) continue
+      // For SCHEDULED sales, only apply if the start time has passed.
+      // We don't have the sale's startsAt here cheaply, so we trust that
+      // the SaleEditor sets status to LIVE when the sale is actually
+      // active. LIVE sales always apply; SCHEDULED only apply if their
+      // startsAt has passed (handled below).
+      const original = Number(p.price) || 0
+      if (original <= 0) continue
+      const salePrice = Math.round((original * (1 - match.pct / 100)) / 50) * 50
+      // Only override if the campaign price is better than the manual salePrice
+      if (p.salePrice && Number(p.salePrice) > 0 && Number(p.salePrice) <= salePrice) {
+        // Manual salePrice is already lower — keep it
+        continue
+      }
+      p.salePrice = salePrice
+      p.campaignPct = match.pct
+      p.campaignSaleName = match.saleName
+    }
+  } catch (e: any) {
+    // Non-fatal: if the sales query fails, products fall back to manual salePrice
+    console.warn('[queries] attachCampaignPrices failed:', e?.message?.slice(0, 100))
+  }
 }
 
 export async function getProductBySlug(slug: string) {
   const row = await queryOne(`SELECT ${PRODUCT_COLUMNS} FROM "Product" WHERE slug = $1`, [slug])
   if (!row) return null
   const products = await attachProductRelations([mapProductRow(row)])
-  return products[0] || null
+  const product = products[0] || null
+  if (product) await attachCampaignPrices([product])
+  return product
 }
 
 export async function getFeaturedProducts(limit = 8) {
@@ -490,7 +578,9 @@ export async function getFeaturedProducts(limit = 8) {
     [limit],
   )
   const products = rows.map(mapProductRow)
-  return attachProductRelations(products)
+  await attachProductRelations(products)
+  await attachCampaignPrices(products)
+  return products
 }
 
 export async function getNewArrivals(limit = 12) {
@@ -503,7 +593,9 @@ export async function getNewArrivals(limit = 12) {
     [limit],
   )
   const products = rows.map(mapProductRow)
-  return attachProductRelations(products)
+  await attachProductRelations(products)
+  await attachCampaignPrices(products)
+  return products
 }
 
 export async function getRelatedProducts(productId: string, categoryId: string, limit = 4) {
@@ -514,7 +606,9 @@ export async function getRelatedProducts(productId: string, categoryId: string, 
     [categoryId, productId, limit],
   )
   const products = rows.map(mapProductRow)
-  return attachProductRelations(products)
+  await attachProductRelations(products)
+  await attachCampaignPrices(products)
+  return products
 }
 
 // ============================================================

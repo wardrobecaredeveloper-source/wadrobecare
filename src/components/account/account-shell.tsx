@@ -11,6 +11,9 @@ import {
   Heart,
   MapPin,
   User,
+  Wallet,
+  Users,
+  MailCheck,
   LogOut,
   Menu,
 } from 'lucide-react'
@@ -25,6 +28,9 @@ const NAV_LINKS = [
   { label: 'Bookings', href: '/account/bookings', icon: CalendarCheck },
   { label: 'Wishlist', href: '/account/wishlist', icon: Heart },
   { label: 'Addresses', href: '/account/addresses', icon: MapPin },
+  { label: 'Wallet', href: '/account/wallet', icon: Wallet },
+  { label: 'Profiles', href: '/account/profiles', icon: Users },
+  { label: 'Verify email', href: '/account/verify', icon: MailCheck },
   { label: 'Profile', href: '/account/profile', icon: User },
 ]
 

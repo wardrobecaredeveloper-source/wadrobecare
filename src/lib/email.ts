@@ -610,3 +610,88 @@ export async function notifyAdminServiceEnquiry(input: {
     html,
   })
 }
+
+// ────────────────────────────────────────────────────────────
+// Email verification
+// ────────────────────────────────────────────────────────────
+
+/**
+ * Send a welcome + email-verification email to a newly-registered customer.
+ *
+ * The link carries an opaque token that the customer clicks to confirm
+ * ownership of the address. The token is stored in the VerificationToken
+ * table (identifier = the lowercase email, expires = 24h from now).
+ *
+ * @param input.to       The customer's email
+ * @param input.name     The customer's name (best-effort personalisation)
+ * @param input.token    The opaque verification token (already written to VerificationToken by the caller)
+ * @returns              EmailSendResult — never throws
+ */
+export async function sendVerificationEmail(input: {
+  to: string
+  name?: string | null
+  token: string
+}): Promise<EmailSendResult> {
+  const verifyUrl = `${baseUrl()}/account/verify?token=${encodeURIComponent(input.token)}`
+  const firstName = (input.name || '').split(' ')[0] || 'there'
+
+  const html = layout({
+    title: 'Welcome to Wardrobecare — please confirm your email',
+    preheader: 'One quick step to activate your account',
+    body: `
+      <p style="margin:8px 0 16px;color:${C.muted};font-family:Helvetica,Arial,sans-serif;font-size:14px;line-height:22px;">
+        Hi ${escapeHtml(firstName)},
+      </p>
+      <p style="margin:8px 0 16px;color:${C.muted};font-family:Helvetica,Arial,sans-serif;font-size:14px;line-height:22px;">
+        Welcome to Wardrobecare Clothing — your #1 personal shopper for distinguished men's fashion.
+        To finish setting up your account and start shopping, please confirm your email address:
+      </p>
+      ${button(verifyUrl, 'CONFIRM MY EMAIL')}
+      <p style="margin:16px 0 8px;color:${C.muted};font-family:Helvetica,Arial,sans-serif;font-size:12px;line-height:18px;">
+        Or paste this link into your browser:<br>
+        <a href="${verifyUrl}" style="color:${C.ink};word-break:break-all;">${verifyUrl}</a>
+      </p>
+      <p style="margin:24px 0 8px;color:${C.muted};font-family:Helvetica,Arial,sans-serif;font-size:11px;line-height:16px;">
+        This link expires in 24 hours. If you didn't create an account with us, you can safely ignore this email.
+      </p>
+    `,
+  })
+
+  return sendEmail({
+    to: input.to,
+    subject: 'Welcome to Wardrobecare — please confirm your email',
+    html,
+  })
+}
+
+/**
+ * Send a "your email was verified" confirmation email.
+ */
+export async function sendVerificationSuccessEmail(input: {
+  to: string
+  name?: string | null
+}): Promise<EmailSendResult> {
+  const firstName = (input.name || '').split(' ')[0] || 'there'
+  const html = layout({
+    title: 'Your email is verified — welcome to Wardrobecare',
+    preheader: 'Your account is ready',
+    body: `
+      <p style="margin:8px 0 16px;color:${C.muted};font-family:Helvetica,Arial,sans-serif;font-size:14px;line-height:22px;">
+        Hi ${escapeHtml(firstName)},
+      </p>
+      <p style="margin:8px 0 16px;color:${C.muted};font-family:Helvetica,Arial,sans-serif;font-size:14px;line-height:22px;">
+        Your email address has been verified and your Wardrobecare account is now fully active.
+        You can sign in and start shopping.
+      </p>
+      ${button(`${baseUrl()}/account/login`, 'SIGN IN')}
+      <p style="margin:24px 0 8px;color:${C.muted};font-family:Helvetica,Arial,sans-serif;font-size:11px;line-height:16px;">
+        If you didn't create this account, please reply to this email so we can investigate.
+      </p>
+    `,
+  })
+  return sendEmail({
+    to: input.to,
+    subject: 'Your Wardrobecare account is verified',
+    html,
+  })
+}

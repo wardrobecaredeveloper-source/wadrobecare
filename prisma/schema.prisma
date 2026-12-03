@@ -30,6 +30,7 @@ model User {
   whatsappNumber String?
   role          Role      @default(CUSTOMER)
   image         String?
+  emailVerified DateTime?
 
   // Staff / CRM fields
   jobTitle      String?

@@ -3,9 +3,6 @@ import { getDb } from '@/lib/db-lazy'
 
 import { revalidatePath } from 'next/cache'
 import { getSession } from '@/lib/session'
-import { writeFile, mkdir } from 'fs/promises'
-import { existsSync } from 'fs'
-import path from 'path'
 
 // Lazy-load Supabase only when an admin actually calls an action that
 // needs it. The Supabase client bundle is ~220 KB (49% of the main
@@ -36,8 +33,9 @@ export type UploadResult = {
  * Upload a product image.
  *
  * Storage strategy (in order of preference):
- *  1. If NEXT_PUBLIC_SUPABASE_URL is set → upload to Supabase Storage (works on Vercel)
- *  2. Otherwise → save to /public/products/ locally (works in dev + on self-hosted)
+ *  1. If NEXT_PUBLIC_SUPABASE_URL is set → upload to Supabase Storage
+ *  2. Otherwise → return a base64 data URL (works on any platform, including
+ *     read-only filesystems like Cloudflare Workers)
  *
  * Only admins can call this — server-side session check.
  */
@@ -93,31 +91,26 @@ export async function adminUploadProductImage(file: File): Promise<UploadResult>
     }
   }
 
-  // 5. Local fallback — write to /public/products/
-  // (Works in dev and on self-hosted deployments. On Vercel, the filesystem
-  //  is ephemeral so use Supabase for production.)
+  // 5. Fallback — return a base64 data URL
+  // (Works on any platform, including read-only filesystems like Cloudflare
+  //  Workers. The image is stored inline in the ProductImage.url column as
+  //  `data:image/jpeg;base64,...`. Browsers and <img> tags render data URLs
+  //  natively. The URL length stays under the Postgres text limit for
+  //  images up to ~5 MB.)
   try {
     const bytes = await file.arrayBuffer()
-    const buffer = Buffer.from(bytes)
-
-    // Resolve the project root — server actions run from the Next.js CWD,
-    // which is the project root (where package.json lives).
-    const projectRoot = process.cwd()
-    const publicProductsDir = path.join(projectRoot, 'public', 'products')
-    if (!existsSync(publicProductsDir)) {
-      await mkdir(publicProductsDir, { recursive: true })
+    // Convert to base64 in chunks to avoid call-stack overflow on large files
+    const chunkSize = 0x8000 // 32 KB per chunk
+    let binary = ''
+    const bytesView = new Uint8Array(bytes)
+    for (let i = 0; i < bytesView.length; i += chunkSize) {
+      binary += String.fromCharCode.apply(null, Array.from(bytesView.subarray(i, i + chunkSize)) as unknown as number[])
     }
-
-    const fullPath = path.join(publicProductsDir, filename)
-    await writeFile(fullPath, buffer)
-
-    // Return the public URL path — /products/<filename>
-    // The image-url helper in src/lib/image-url.ts already normalizes
-    // /products/* paths to absolute public URLs.
-    const publicUrl = `/products/${filename}`
-    return { ok: true, url: publicUrl, path: publicUrl }
+    const base64 = btoa(binary)
+    const dataUrl = `data:${file.type};base64,${base64}`
+    return { ok: true, url: dataUrl, path: dataUrl }
   } catch (e: any) {
-    return { ok: false, error: `Could not save image to local filesystem: ${e?.message ?? 'Unknown error'}` }
+    return { ok: false, error: `Could not encode image: ${e?.message ?? 'Unknown error'}` }
   }
 }
 
@@ -160,10 +153,10 @@ export async function adminDeleteProductImage(path: string): Promise<{ ok: boole
     return { ok: false, error: 'Unauthorized' }
   }
 
-  // If it's a local /products/* path, no deletion needed (the file is
-  // still on disk in public/products/, but it's no longer referenced by
-  // the product). Skip without error.
-  if (path.startsWith('/products/') || path.startsWith('/images/')) {
+  // If it's a local /products/* path, /images/* path, or a data: URL,
+  // no remote deletion needed (the file is no longer referenced by the
+  // product). Skip without error.
+  if (path.startsWith('/products/') || path.startsWith('/images/') || path.startsWith('data:')) {
     return { ok: true }
   }
 

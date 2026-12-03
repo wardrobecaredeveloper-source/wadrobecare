@@ -22,6 +22,8 @@ type ProductCardProps = {
     variants?: { size: string | null; stock: number }[]
     category?: { name: string } | null
     outOfStock?: boolean
+    campaignPct?: number
+    campaignSaleName?: string
   }
   className?: string
   priority?: boolean
@@ -120,10 +122,10 @@ export function ProductCard({ product, className, priority, showQuickAdd = true 
             />
           )}
 
-          {/* Sale badge */}
+          {/* Sale badge — show campaign pct if available, otherwise "Sale" */}
           {product.salePrice && product.salePrice < product.price && (
             <span className="absolute top-3 left-3 bg-foreground text-background text-[9px] uppercase tracking-[0.15em] px-2 py-1 font-medium">
-              Sale
+              {product.campaignPct ? `Sale -${product.campaignPct}%` : 'Sale'}
             </span>
           )}
           {!inStock && (

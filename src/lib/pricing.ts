@@ -19,7 +19,7 @@ import { inForce, effectiveStatus, findConflicts } from '@/lib/deals/status'
 import { salePrice, itemPct, discountPercent } from '@/lib/deals/pricing'
 import { saleFor, currentPrice as dealCurrentPrice, repriceLine } from '@/lib/deals/reprice'
 import { DEFAULT_SETTINGS, type Sale, type SaleItem, type SaleProduct, type DealSettings } from '@/lib/deals/types'
-import { query, queryOne } from '@/lib/db-pg'
+import { query, queryOne, num } from '@/lib/db-pg'
 
 export { salePrice, itemPct, discountPercent, inForce, effectiveStatus, findConflicts, repriceLine, DEFAULT_SETTINGS }
 export type { Sale, SaleItem, SaleProduct, DealSettings }
@@ -85,11 +85,30 @@ async function getActiveSales(): Promise<CachedSale[]> {
     return saleCache.sales
   }
 
-  const now = new Date()
   try {
-    const scheduled = await query("SELECT * FROM \"Sale\" WHERE status = $1", ["SCHEDULED"])
+    // Pull LIVE and SCHEDULED campaigns. Both can be "in force" —
+    // SCHEDULED campaigns become LIVE automatically at their startsAt.
+    // Pull the items for each sale as a json_agg so we get them in one trip.
+    const rows = await query<any>(`
+      SELECT
+        s.*,
+        COALESCE((
+          SELECT json_agg(json_build_object(
+            'id', si.id,
+            'productId', si."productId",
+            'pct', si.pct,
+            'reasonId', si."reasonId",
+            'reason', si.reason,
+            'note', si.note,
+            'flawPhotoUrl', si."flawPhotoUrl"
+          ))
+          FROM "SaleItem" si WHERE si."saleId" = s.id
+        ), '[]') AS items
+      FROM "Sale" s
+      WHERE s.status IN ('LIVE', 'SCHEDULED')
+    `)
 
-    const cached: CachedSale[] = sales.map((sale) => ({
+    const cached: CachedSale[] = rows.map((sale) => ({
       saleId: sale.id,
       saleName: sale.name,
       endsAt: sale.endsAt,
@@ -100,7 +119,7 @@ async function getActiveSales(): Promise<CachedSale[]> {
       defaultPct: sale.defaultPct,
       pins: sale.pins,
       items: new Map(
-        sale.items.map((item) => [
+        (Array.isArray(sale.items) ? sale.items : []).map((item: any) => [
           item.productId,
           {
             saleItemId: item.id,
@@ -302,8 +321,11 @@ export async function isProductInActiveOrScheduledSale(productId: string, exclud
     const scheduled = await query("SELECT * FROM \"Sale\" WHERE status = $1", ["SCHEDULED"])
     if (scheduled.length === 0) return false
     const saleIds = scheduled.map((s) => s.id)
-    const count = await queryOne('SELECT COUNT(*) as c FROM "SaleItem"')
-    return count > 0
+    const countRow = await queryOne<any>(
+      'SELECT COUNT(*) as c FROM "SaleItem" WHERE "saleId" = ANY($1::text[])',
+      [saleIds],
+    )
+    return num(countRow?.c) > 0
   } catch {
     return false
   }

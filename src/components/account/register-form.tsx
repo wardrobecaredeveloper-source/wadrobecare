@@ -54,7 +54,7 @@ export function RegisterForm() {
         router.push('/account/login')
         return
       }
-      toast.success('Welcome to Wardrobecare')
+      toast.success('Welcome to Wardrobecare. A verification email is on its way — check your inbox.')
       // Hard redirect — ensures the new session cookie is sent on the next
       // request. Client-side router.push can race the cookie being persisted,
       // causing the freshly registered user to bounce back to /account/login.

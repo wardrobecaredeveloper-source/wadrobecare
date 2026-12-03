@@ -1,11 +1,11 @@
 'use client'
 
 import { useState } from 'react'
-import { Loader2, Check, User, Phone, MessageCircle } from 'lucide-react'
+import { Loader2, Check, User, Phone, MessageCircle, Lock } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { updateProfile } from '@/actions/store'
+import { updateProfile, changePassword } from '@/actions/store'
 import { toast } from 'sonner'
 
 type ProfileFormProps = {
@@ -25,6 +25,12 @@ export function ProfileForm({
   const [phone, setPhone] = useState(initialPhone ?? '')
   const [whatsapp, setWhatsapp] = useState(initialWhatsapp ?? '')
   const [saving, setSaving] = useState(false)
+
+  // Change-password state
+  const [currentPw, setCurrentPw] = useState('')
+  const [newPw, setNewPw] = useState('')
+  const [confirmPw, setConfirmPw] = useState('')
+  const [pwSaving, setPwSaving] = useState(false)
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -50,7 +56,38 @@ export function ProfileForm({
     toast.success('Profile updated')
   }
 
+  const handleChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!currentPw || !newPw || !confirmPw) {
+      toast.error('Please fill in all three password fields.')
+      return
+    }
+    if (newPw.length < 6) {
+      toast.error('New password must be at least 6 characters.')
+      return
+    }
+    if (newPw !== confirmPw) {
+      toast.error('New password and confirmation do not match.')
+      return
+    }
+    setPwSaving(true)
+    const fd = new FormData()
+    fd.set('currentPassword', currentPw)
+    fd.set('newPassword', newPw)
+    const res = await changePassword(fd)
+    setPwSaving(false)
+    if (!res.ok) {
+      toast.error(res.error || 'Could not change password.')
+      return
+    }
+    toast.success('Password changed')
+    setCurrentPw('')
+    setNewPw('')
+    setConfirmPw('')
+  }
+
   return (
+    <div className="space-y-8">
     <form onSubmit={handleSubmit} className="space-y-8">
       {/* Account section */}
       <section className="border border-border rounded-lg p-5 md:p-6 bg-card">
@@ -159,5 +196,84 @@ export function ProfileForm({
         </Button>
       </div>
     </form>
+
+      {/* Security / Change password — separate form to avoid submitting both at once */}
+      <section className="border border-border rounded-lg p-5 md:p-6 bg-card">
+        <div className="flex items-center gap-2 mb-5">
+          <Lock className="size-4 text-muted-foreground" strokeWidth={1.5} />
+          <h3 className="label-uppercase text-muted-foreground">Security</h3>
+        </div>
+        <form onSubmit={handleChangePassword} className="flex flex-col gap-4">
+          <p className="text-sm text-muted-foreground">
+            Change the password you use to sign in. You&apos;ll need to enter your current password to confirm.
+          </p>
+          <div className="grid sm:grid-cols-3 gap-4">
+            <div className="flex flex-col gap-2">
+              <Label htmlFor="currentPw" className="label-uppercase text-muted-foreground">
+                Current password
+              </Label>
+              <Input
+                id="currentPw"
+                type="password"
+                value={currentPw}
+                onChange={(e) => setCurrentPw(e.target.value)}
+                required
+                disabled={pwSaving}
+                autoComplete="current-password"
+                className="h-11"
+              />
+            </div>
+            <div className="flex flex-col gap-2">
+              <Label htmlFor="newPw" className="label-uppercase text-muted-foreground">
+                New password
+              </Label>
+              <Input
+                id="newPw"
+                type="password"
+                value={newPw}
+                onChange={(e) => setNewPw(e.target.value)}
+                required
+                disabled={pwSaving}
+                autoComplete="new-password"
+                minLength={6}
+                placeholder="Min. 6 characters"
+                className="h-11"
+              />
+            </div>
+            <div className="flex flex-col gap-2">
+              <Label htmlFor="confirmPw" className="label-uppercase text-muted-foreground">
+                Confirm new password
+              </Label>
+              <Input
+                id="confirmPw"
+                type="password"
+                value={confirmPw}
+                onChange={(e) => setConfirmPw(e.target.value)}
+                required
+                disabled={pwSaving}
+                autoComplete="new-password"
+                minLength={6}
+                className="h-11"
+              />
+            </div>
+          </div>
+          <div className="flex justify-end">
+            <Button type="submit" variant="outline" disabled={pwSaving}>
+              {pwSaving ? (
+                <>
+                  <Loader2 className="size-4 animate-spin" />
+                  Changing…
+                </>
+              ) : (
+                <>
+                  <Lock className="size-4" />
+                  Change password
+                </>
+              )}
+            </Button>
+          </div>
+        </form>
+      </section>
+    </div>
   )
 }

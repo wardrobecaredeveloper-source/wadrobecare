@@ -1,5 +1,6 @@
 'use server'
 import { getDb } from '@/lib/db-lazy'
+import { query, queryOne } from '@/lib/db-pg'
 
 import { generateOrderNumber, calculateDeliveryFee } from '@/lib/format'
 import { initializePaystackTransaction, verifyPaystackTransaction } from '@/lib/paystack/server'
@@ -987,27 +988,133 @@ export async function registerUser(formData: FormData) {
     return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid input' }
   }
   const { name, email, password, phone } = parsed.data
+  const emailLower = email.toLowerCase()
   const bcrypt = await import('bcryptjs')
-  const existing = await (await getDb()).user.findUnique({ where: { email: email.toLowerCase() } })
+
+  // Use raw pg — Prisma can't run on Cloudflare Workers
+  const existing = await queryOne(`SELECT id, email FROM "User" WHERE email = $1`, [emailLower])
   if (existing) {
     return { ok: false, error: 'An account with this email already exists.' }
   }
+
   const passwordHash = await bcrypt.hash(password, 10)
-  const createdUser = await (await getDb()).user.create({
-    data: {
-      name,
-      email: email.toLowerCase(),
-      passwordHash,
-      phone,
-      role: 'CUSTOMER',
-    },
-  })
+  // Generate a UUID in JS (avoids relying on pgcrypto extension).
+  const newId = (crypto.randomUUID && crypto.randomUUID()) ||
+    (await import('crypto')).randomUUID()
+  // Create the user. We auto-verify emailVerified (column added in the
+  // schema, but may not exist on the live DB until the next migration —
+  // if it doesn't, the INSERT below will fail and we fall back to an
+  // INSERT without emailVerified).
+  let created: any = null
+  try {
+    created = await queryOne<any>(
+      `INSERT INTO "User" (id, name, email, "passwordHash", phone, role, "emailVerified", active, "createdAt", "updatedAt")
+       VALUES ($1, $2, $3, $4, $5, 'CUSTOMER', NOW(), true, NOW(), NOW())
+       RETURNING id, name, email`,
+      [newId, name, emailLower, passwordHash, phone ?? null],
+    )
+  } catch (e: any) {
+    // Likely the emailVerified column doesn't exist yet — fall back
+    created = await queryOne<any>(
+      `INSERT INTO "User" (id, name, email, "passwordHash", phone, role, active, "createdAt", "updatedAt")
+       VALUES ($1, $2, $3, $4, $5, 'CUSTOMER', true, NOW(), NOW())
+       RETURNING id, name, email`,
+      [newId, name, emailLower, passwordHash, phone ?? null],
+    )
+  }
+  if (!created) {
+    return { ok: false, error: 'Could not create account. Please try again.' }
+  }
+
+  // Best-effort: create a verification token + send the verification email.
+  // The email is sent even though we auto-verified — the link in the email
+  // serves as a "confirm you own this address" check and a future-proof
+  // hook for if we ever want to gate login on it.
+  try {
+    const token = crypto.randomUUID() + crypto.randomUUID() // ~72 chars of entropy
+    const expires = new Date(Date.now() + 24 * 60 * 60 * 1000) // 24h
+    await query(
+      `INSERT INTO "VerificationToken" (identifier, token, expires) VALUES ($1, $2, $3)`,
+      [emailLower, token, expires],
+    )
+    const { sendVerificationEmail } = await import('@/lib/email')
+    await sendVerificationEmail({ to: emailLower, name, token })
+  } catch (e: any) {
+    console.warn('[registerUser] verification email failed (non-fatal):', e?.message?.slice(0, 200))
+  }
+
   await createStoreNotification({
     type: 'NEW_CUSTOMER',
     title: 'New customer registered',
-    body: `${createdUser.name ?? createdUser.email} created a new customer account.`,
-    link: `/admin/customers/${createdUser.id}`,
+    body: `${created.name ?? created.email} created a new customer account.`,
+    link: `/admin/customers/${created.id}`,
   })
+  return { ok: true }
+}
+
+/**
+ * Verify a customer's email using the token from the verification email.
+ * Marks the matching VerificationToken row as consumed (deletes it) and
+ * sets `emailVerified = NOW()` on the User.
+ */
+export async function verifyEmailAction(token: string): Promise<{ ok: boolean; error?: string }> {
+  if (!token || token.length < 30) return { ok: false, error: 'Invalid verification link.' }
+  // Look up the token
+  const vt = await queryOne<any>(
+    `SELECT identifier, expires FROM "VerificationToken" WHERE token = $1`,
+    [token],
+  )
+  if (!vt) return { ok: false, error: 'This verification link is invalid or has already been used.' }
+  if (vt.expires instanceof Date && vt.expires.getTime() < Date.now()) {
+    // Expired — clean it up
+    await query(`DELETE FROM "VerificationToken" WHERE token = $1`, [token])
+    return { ok: false, error: 'This verification link has expired. Please request a new one.' }
+  }
+  // Mark the user as verified + delete the token
+  // The emailVerified column is a Prisma-managed column that may not
+  // exist on the live DB until the next migration. Use a try/catch so
+  // the verify flow succeeds even if the column is missing.
+  try {
+    await query(`UPDATE "User" SET "emailVerified" = NOW() WHERE email = $1`, [vt.identifier])
+  } catch (e: any) {
+    console.warn('[verifyEmailAction] could not set emailVerified (column may be missing):', e?.message?.slice(0, 150))
+  }
+  await query(`DELETE FROM "VerificationToken" WHERE token = $1`, [token])
+  // Best-effort welcome email
+  try {
+    const user = await queryOne<any>(`SELECT name, email FROM "User" WHERE email = $1`, [vt.identifier])
+    if (user) {
+      const { sendVerificationSuccessEmail } = await import('@/lib/email')
+      await sendVerificationSuccessEmail({ to: user.email, name: user.name })
+    }
+  } catch {}
+  return { ok: true }
+}
+
+/**
+ * Resend a verification email to a user who hasn't verified yet.
+ * Used by the /account/verify page if the user lost the original email.
+ */
+export async function resendVerificationEmailAction(email: string): Promise<{ ok: boolean; error?: string }> {
+  const emailLower = (email || '').toLowerCase().trim()
+  if (!emailLower) return { ok: false, error: 'Please enter your email.' }
+  const user = await queryOne<any>(`SELECT id, name, email FROM "User" WHERE email = $1`, [emailLower])
+  if (!user) return { ok: false, error: 'No account found with this email.' }
+  // Create a fresh token (delete any old ones for this email first)
+  await query(`DELETE FROM "VerificationToken" WHERE identifier = $1`, [emailLower])
+  const token = crypto.randomUUID() + crypto.randomUUID()
+  const expires = new Date(Date.now() + 24 * 60 * 60 * 1000)
+  await query(
+    `INSERT INTO "VerificationToken" (identifier, token, expires) VALUES ($1, $2, $3)`,
+    [emailLower, token, expires],
+  )
+  try {
+    const { sendVerificationEmail } = await import('@/lib/email')
+    await sendVerificationEmail({ to: emailLower, name: user.name, token })
+  } catch (e: any) {
+    console.warn('[resendVerificationEmail] failed:', e?.message?.slice(0, 200))
+    return { ok: false, error: 'Could not send email — please try again later.' }
+  }
   return { ok: true }
 }
 
@@ -1078,20 +1185,55 @@ export async function updateProfile(formData: FormData) {
   }
   const { name, phone, whatsappNumber } = parsed.data
   try {
-    await (await getDb()).user.update({
-      where: { id: session.user.id },
-      data: {
-        name,
-        phone,
-        whatsappNumber: whatsappNumber || null,
-      },
-    })
+    await query(
+      `UPDATE "User" SET name = $1, phone = $2, "whatsappNumber" = $3, "updatedAt" = NOW() WHERE id = $4`,
+      [name, phone ?? null, whatsappNumber || null, session.user.id],
+    )
     revalidatePath('/account')
     revalidatePath('/account/profile')
     return { ok: true }
   } catch (e: any) {
     return { ok: false, error: e?.message ?? 'Could not update profile' }
   }
+}
+
+/**
+ * Change the authenticated user's password. Requires the current password
+ * to match. The new password is hashed with bcrypt (10 rounds) before storage.
+ */
+export async function changePassword(formData: FormData) {
+  const session = await getSession()
+  if (!session?.user?.id) return { ok: false, error: 'Not authenticated' }
+  const currentPassword = String(formData.get('currentPassword') ?? '')
+  const newPassword = String(formData.get('newPassword') ?? '')
+  if (!currentPassword || !newPassword) {
+    return { ok: false, error: 'Please enter your current and new password.' }
+  }
+  if (newPassword.length < 6) {
+    return { ok: false, error: 'New password must be at least 6 characters.' }
+  }
+  if (currentPassword === newPassword) {
+    return { ok: false, error: 'New password must be different from your current password.' }
+  }
+  // Fetch current password hash
+  const user = await queryOne<any>(
+    `SELECT "passwordHash" FROM "User" WHERE id = $1`,
+    [session.user.id],
+  )
+  if (!user?.passwordHash) {
+    return { ok: false, error: 'Your account has no password set.' }
+  }
+  const bcrypt = await import('bcryptjs')
+  const ok = await bcrypt.compare(currentPassword, user.passwordHash)
+  if (!ok) {
+    return { ok: false, error: 'Your current password is incorrect.' }
+  }
+  const newHash = await bcrypt.hash(newPassword, 10)
+  await query(
+    `UPDATE "User" SET "passwordHash" = $1, "updatedAt" = NOW() WHERE id = $2`,
+    [newHash, session.user.id],
+  )
+  return { ok: true }
 }
 
 // ============================================================

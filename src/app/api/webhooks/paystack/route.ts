@@ -135,6 +135,21 @@ async function handleChargeSuccess(data: any) {
     return
   }
 
+  // ── Personal shopping path ──────────────────────────────────────────
+  // Reference format: WC-PS-####-<random>
+  // Without this, if a customer closes the browser before /services/personal-shopping/confirmed
+  // runs, the Paystack charge.success webhook would fall through to the
+  // order path, find no Payment row, and silently drop the payment.
+  if (reference.startsWith('WC-PS-')) {
+    try {
+      const { confirmPSPayment } = await import('@/actions/personal-shopping-customer')
+      await confirmPSPayment(reference)
+    } catch (e: any) {
+      console.warn('[paystack-webhook] PS confirm failed for', reference, ':', e?.message?.slice(0, 200))
+    }
+    return
+  }
+
   // ── Order path (existing) ───────────────────────────────────────────
   const payment = await (await getDb()).payment.findUnique({
     where: { reference },

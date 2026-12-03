@@ -2,105 +2,113 @@
  * Homepage promotional sales section — uses the developer package's
  * pickHomeDeals() logic and HomeDealsBand component.
  *
- * Fetches active sales from the DB, maps them to the developer's types,
- * calls pickHomeDeals(), and renders via HomeDealsBand.
+ * Fetches active LIVE/SCHEDULED sales + their items + the products in
+ * those items + active deal reasons — all via raw pg (Cloudflare-Workers-safe).
+ * Calls pickHomeDeals() and renders <HomeDealsBand>.
+ *
+ * If there are no active sales, returns null and renders nothing.
  */
 
 import { pickHomeDeals, type HomeDeals } from '@/lib/deals/home'
 import { DEFAULT_SETTINGS, type Sale, type SaleProduct, type Reason, type SaleItem } from '@/lib/deals/types'
 import { HomeDealsBand } from '@/components/home/home-deals-band'
-// Lazy import — avoids loading Prisma on every page
-async function getDb() {
-  const mod = await import(/* @vite-ignore */ '@/lib/db')
-  return mod.db
+import { query, num } from '@/lib/db-pg'
+
+function toISO(v: any): string | null {
+  if (v == null) return null
+  if (v instanceof Date) return v.toISOString()
+  return typeof v === 'string' ? v : String(v)
 }
-import { PRODUCT_SELECT_BASE, CATEGORY_SELECT_BASE } from '@/lib/queries'
 
 export async function HomeSaleSection() {
   const now = new Date()
 
-  // Fetch active and scheduled sales from DB
-  const salesRows = await (await getDb()).sale.findMany({
-    where: {
-      status: { in: ['LIVE', 'SCHEDULED'] },
-    },
-    include: {
-      items: true,
-    },
-  }).catch(() => [])
+  // 1. Fetch LIVE and SCHEDULED sales with their items
+  const salesRows = await query<any>(`
+    SELECT
+      s.*,
+      COALESCE((
+        SELECT json_agg(json_build_object(
+          'id', si.id,
+          'productId', si."productId",
+          'pct', si.pct,
+          'reasonId', si."reasonId",
+          'note', si.note,
+          'flawPhotoUrl', si."flawPhotoUrl"
+        ))
+        FROM "SaleItem" si WHERE si."saleId" = s.id
+      ), '[]') AS items
+    FROM "Sale" s
+    WHERE s.status IN ('LIVE', 'SCHEDULED')
+  `).catch(() => [] as any[])
 
   if (!salesRows || salesRows.length === 0) return null
 
-  // Map DB sales to developer types
-  const sales: Sale[] = salesRows.map((s): Sale => ({
-    id: s.id,
-    name: s.name,
-    kind: s.kind === 'CAMPAIGN' ? 'CAMPAIGN' : 'CLEARANCE',
-    status: s.status as Sale['status'],
-    startsAt: s.startsAt?.toISOString() ?? null,
-    endsAt: s.endsAt?.toISOString() ?? null,
-    endedAt: s.endedAt?.toISOString() ?? null,
-    pct: s.defaultPct,
-    items: s.items.map((it): SaleItem => ({
-      productId: it.productId,
-      pct: it.pct,
-      reasonId: it.reasonId,
-      note: it.note ?? '',
-      flawPhotoUrl: it.flawPhotoUrl,
-    })),
-    home: s.home,
-    pins: s.pins ? JSON.parse(s.pins) : [],
-    allowFlawOnHome: s.allowFlawOnHome,
-    countdown: s.countdown,
-    bundleSavingOnSale: s.bundleSavingOnSale,
-    blockPromoCodes: s.blockPromoCodes,
-    headline: s.headline ?? '',
-    strip: s.subheadline ?? '',
-    announcement: s.announcement ?? '',
-    createdBy: s.createdById ?? '',
-    revision: s.revision,
-  }))
-
-  // Fetch all products in the sales
+  // 2. Collect all product IDs across all sales
   const productIds = new Set<string>()
-  for (const s of sales) for (const it of s.items) productIds.add(it.productId)
+  for (const s of salesRows) {
+    for (const it of (s.items || [])) productIds.add(it.productId)
+  }
   if (productIds.size === 0) return null
 
-  const productsRows = await (await getDb()).product.findMany({
-    where: { id: { in: [...productIds] } },
-    select: {
-      ...PRODUCT_SELECT_BASE,
-      images: { select: { url: true, altText: true }, orderBy: { position: 'asc' }, take: 1 },
-      category: { select: { ...CATEGORY_SELECT_BASE } },
-      variants: { select: { size: true, stock: true, price: true } },
-      weightKg: true,
-    },
-  }).catch(() => [])
+  // 3. Fetch the products (with first image, category, variants) via raw pg
+  const productsRows = await query<any>(`
+    SELECT
+      p.id, p.name, p.slug, p.price, p."weightKg",
+      c.name AS "categoryName",
+      COALESCE((
+        SELECT json_agg(json_build_object('url', pi.url, 'altText', pi."altText"))
+        FROM "ProductImage" pi
+        WHERE pi."productId" = p.id
+        ORDER BY pi.position ASC
+        LIMIT 1
+      ), '[]') AS images,
+      COALESCE((
+        SELECT json_agg(json_build_object('size', pv.size, 'stock', pv.stock, 'price', pv.price))
+        FROM "ProductVariant" pv
+        WHERE pv."productId" = p.id
+      ), '[]') AS variants
+    FROM "Product" p
+    LEFT JOIN "Category" c ON c.id = p."categoryId"
+    WHERE p.id = ANY($1::text[])
+  `, [Array.from(productIds)]).catch(() => [] as any[])
 
   if (!productsRows || productsRows.length === 0) return null
 
-  // Map DB products to developer's SaleProduct type
+  // 4. Map DB products to developer's SaleProduct type
   const products: SaleProduct[] = productsRows.map((p) => {
-    const priceLow = p.variants.length > 0 ? Math.min(...p.variants.map((v) => v.price ?? p.price)) : p.price
-    const priceHigh = p.variants.length > 0 ? Math.max(...p.variants.map((v) => v.price ?? p.price)) : p.price
-    const totalStock = p.variants.reduce((s, v) => s + v.stock, 0)
+    const variants = Array.isArray(p.variants) ? p.variants : []
+    const priceLow = variants.length > 0
+      ? Math.min(...variants.map((v: any) => num(v.price) || num(p.price)))
+      : num(p.price)
+    const priceHigh = variants.length > 0
+      ? Math.max(...variants.map((v: any) => num(v.price) || num(p.price)))
+      : num(p.price)
+    const totalStock = variants.reduce((s: number, v: any) => s + num(v.stock), 0)
     return {
       id: p.id,
       name: p.name,
-      category: p.category?.name ?? '',
-      sizes: p.variants.map((v) => v.size ?? 'One Size'),
+      category: p.categoryName ?? '',
+      sizes: variants.map((v: any) => v.size ?? 'One Size'),
       priceLow,
       priceHigh,
-      ranges: p.variants.length > 0
-        ? p.variants.map((v) => ({ fromSize: v.size ?? 'One Size', toSize: v.size ?? 'One Size', price: v.price ?? p.price }))
-        : [{ fromSize: 'One Size', toSize: 'One Size', price: p.price }],
+      ranges: variants.length > 0
+        ? variants.map((v: any) => ({
+            fromSize: v.size ?? 'One Size',
+            toSize: v.size ?? 'One Size',
+            price: num(v.price) || num(p.price),
+          }))
+        : [{ fromSize: 'One Size', toSize: 'One Size', price: num(p.price) }],
       stock: totalStock,
-      weightG: p.weightKg ? p.weightKg * 1000 : null,
+      weightG: p.weightKg ? num(p.weightKg) * 1000 : null,
     }
   })
 
-  // Fetch deal reasons
-  const reasonsRows = await (await getDb()).dealReason.findMany({ where: { active: true } }).catch(() => [])
+  // 5. Fetch deal reasons
+  const reasonsRows = await query<any>(`
+    SELECT id, label, type, active FROM "DealReason" WHERE active = true
+  `).catch(() => [] as any[])
+
   const reasons: Reason[] = (reasonsRows ?? []).map((r): Reason => ({
     id: r.id,
     label: r.label,
@@ -108,16 +116,58 @@ export async function HomeSaleSection() {
     active: r.active,
   }))
 
-  // Use developer's pickHomeDeals
-  const deals = pickHomeDeals(sales, products, reasons, now, DEFAULT_SETTINGS)
+  // 6. Map DB sales to developer's Sale type
+  const sales: Sale[] = salesRows.map((s): Sale => {
+    const items: SaleItem[] = (s.items || []).map((it: any): SaleItem => ({
+      productId: it.productId,
+      pct: it.pct,
+      reasonId: it.reasonId,
+      note: it.note ?? '',
+      flawPhotoUrl: it.flawPhotoUrl,
+    }))
+    let pins: string[] = []
+    try { if (s.pins) pins = JSON.parse(s.pins) } catch {}
+    return {
+      id: s.id,
+      name: s.name,
+      kind: s.kind === 'CAMPAIGN' ? 'CAMPAIGN' : 'CLEARANCE',
+      status: s.status as Sale['status'],
+      startsAt: toISO(s.startsAt) ?? null,
+      endsAt: toISO(s.endsAt),
+      endedAt: toISO(s.endedAt),
+      pct: num(s.defaultPct),
+      items,
+      home: !!s.home,
+      pins,
+      allowFlawOnHome: !!s.allowFlawOnHome,
+      countdown: !!s.countdown,
+      bundleSavingOnSale: !!s.bundleSavingOnSale,
+      blockPromoCodes: !!s.blockPromoCodes,
+      headline: s.headline ?? '',
+      strip: s.subheadline ?? '',
+      announcement: s.announcement ?? '',
+      createdBy: s.createdById ?? '',
+      revision: num(s.revision),
+    }
+  })
 
+  // 7. Use developer's pickHomeDeals to choose what to show
+  const deals = pickHomeDeals(sales, products, reasons, now, DEFAULT_SETTINGS)
   if (!deals.show) return null
 
   return (
     <HomeDealsBand
       deals={deals}
       serverNow={now.toISOString()}
-      hrefFor={(productId: string) => `/product/${products.find((p) => p.id === productId)?.name?.toLowerCase().replace(/[^a-z0-9]+/g, '-') ?? productId}`}
+      hrefFor={(productId: string) => {
+        const p = products.find((p) => p.id === productId)
+        if (!p) return `/shop`
+        // We don't have slug here — fall back to /shop?product=<name> pattern
+        // Actually, we have slug via the productsRows query. Look it up there.
+        const row = productsRows.find((r) => r.id === productId)
+        if (row?.slug) return `/product/${row.slug}`
+        return `/shop`
+      }}
     />
   )
 }
