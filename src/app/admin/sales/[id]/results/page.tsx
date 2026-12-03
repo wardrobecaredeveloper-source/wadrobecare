@@ -37,13 +37,7 @@ export default async function SaleResultsPage({ params }: { params: Params }) {
               'name', p.name,
               'slug', p.slug,
               'price', p.price,
-              'images', COALESCE((
-                SELECT json_agg(json_build_object('url', pi.url))
-                FROM "ProductImage" pi
-                WHERE pi."productId" = p.id
-                ORDER BY pi.position ASC
-                LIMIT 1
-              ), '[]'),
+              'firstImageUrl', img."firstImageUrl",
               'variants', COALESCE((
                 SELECT json_agg(json_build_object('stock', pv.stock))
                 FROM "ProductVariant" pv
@@ -54,6 +48,13 @@ export default async function SaleResultsPage({ params }: { params: Params }) {
         )
         FROM "SaleItem" si
         LEFT JOIN "Product" p ON p.id = si."productId"
+        LEFT JOIN LATERAL (
+          SELECT pi.url AS "firstImageUrl"
+          FROM "ProductImage" pi
+          WHERE pi."productId" = p.id
+          ORDER BY pi.position ASC
+          LIMIT 1
+        ) img ON true
         WHERE si."saleId" = s.id
       ), '[]') AS items,
       COALESCE((
@@ -173,13 +174,13 @@ export default async function SaleResultsPage({ params }: { params: Params }) {
                     const pct = item.pct ?? defaultPct
                     const productPrice = num(item.product?.price)
                     const campaignPrice = Math.round((productPrice * (1 - pct / 100)) / 50) * 50
-                    const images: any[] = Array.isArray(item.product?.images) ? item.product.images : []
+                    const firstImageUrl: string | null = item.product?.firstImageUrl ?? null
                     return (
                       <tr key={item.id} className="border-b last:border-0">
                         <td className="p-3">
                           <div className="flex items-center gap-2">
-                            {images[0] ? (
-                              <img src={images[0].url} alt={item.product?.name ?? ''} className="h-8 w-8 rounded object-cover" />
+                            {firstImageUrl ? (
+                              <img src={firstImageUrl} alt={item.product?.name ?? ''} className="h-8 w-8 rounded object-cover" />
                             ) : <div className="h-8 w-8 rounded bg-muted" />}
                             <span className="font-medium">{item.product?.name ?? '—'}</span>
                           </div>

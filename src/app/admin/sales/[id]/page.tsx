@@ -49,13 +49,7 @@ export default async function SaleDetailPage({ params }: { params: Params }) {
                 'name', p.name,
                 'slug', p.slug,
                 'price', p.price,
-                'images', COALESCE((
-                  SELECT json_agg(json_build_object('url', pi.url, 'altText', pi."altText"))
-                  FROM "ProductImage" pi
-                  WHERE pi."productId" = p.id
-                  ORDER BY pi.position ASC
-                  LIMIT 1
-                ), '[]'),
+                'firstImageUrl', img."firstImageUrl",
                 'category', CASE WHEN c.id IS NOT NULL THEN json_build_object('name', c.name) ELSE NULL END
               )
             )
@@ -63,6 +57,13 @@ export default async function SaleDetailPage({ params }: { params: Params }) {
           FROM "SaleItem" si
           LEFT JOIN "Product" p ON p.id = si."productId"
           LEFT JOIN "Category" c ON c.id = p."categoryId"
+          LEFT JOIN LATERAL (
+            SELECT pi.url AS "firstImageUrl"
+            FROM "ProductImage" pi
+            WHERE pi."productId" = p.id
+            ORDER BY pi.position ASC
+            LIMIT 1
+          ) img ON true
           WHERE si."saleId" = s.id
         ),
         '[]'
@@ -121,7 +122,17 @@ export default async function SaleDetailPage({ params }: { params: Params }) {
     updatedAt: toISO(sale.updatedAt) ?? '',
     defaultPct: num(sale.defaultPct),
     revision: num(sale.revision),
-    items,
+    items: items.map((it: any) => ({
+      ...it,
+      product: it.product
+        ? {
+            ...it.product,
+            images: it.product.firstImageUrl
+              ? [{ url: it.product.firstImageUrl }]
+              : [],
+          }
+        : null,
+    })),
     events: events.map((e: any) => ({
       ...e,
       createdAt: toISO(e.createdAt) ?? '',

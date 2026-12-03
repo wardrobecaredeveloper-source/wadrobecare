@@ -26,7 +26,7 @@ export async function GET() {
         ), '[]') AS reviews,
         COALESCE((
           SELECT json_agg(json_build_object('id', cn.id))
-          FROM "CustomerNote" cn WHERE cn."userId" = u.id
+          FROM "CustomerNote" cn WHERE cn."customerId" = u.id
         ), '[]') AS "customerNotes"
       FROM "User" u
       WHERE u.id = $1
@@ -48,7 +48,7 @@ export async function GET() {
     }
   }
 
-  // Test the sales detail query — EXACT same as the page
+  // Test the sales detail query — EXACT same as the page (LATERAL JOIN for image)
   try {
     const s = await queryOne<any>(
       `
@@ -71,13 +71,7 @@ export async function GET() {
                 'name', p.name,
                 'slug', p.slug,
                 'price', p.price,
-                'images', COALESCE((
-                  SELECT json_agg(json_build_object('url', pi.url, 'altText', pi."altText"))
-                  FROM "ProductImage" pi
-                  WHERE pi."productId" = p.id
-                  ORDER BY pi.position ASC
-                  LIMIT 1
-                ), '[]'),
+                'firstImageUrl', img."firstImageUrl",
                 'category', CASE WHEN c.id IS NOT NULL THEN json_build_object('name', c.name) ELSE NULL END
               )
             )
@@ -85,6 +79,13 @@ export async function GET() {
           FROM "SaleItem" si
           LEFT JOIN "Product" p ON p.id = si."productId"
           LEFT JOIN "Category" c ON c.id = p."categoryId"
+          LEFT JOIN LATERAL (
+            SELECT pi.url AS "firstImageUrl"
+            FROM "ProductImage" pi
+            WHERE pi."productId" = p.id
+            ORDER BY pi.position ASC
+            LIMIT 1
+          ) img ON true
           WHERE si."saleId" = s.id
         ), '[]') AS items,
         COALESCE((
