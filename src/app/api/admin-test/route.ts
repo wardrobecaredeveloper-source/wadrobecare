@@ -1,35 +1,140 @@
 import { NextResponse } from "next/server";
-import { query, queryOne } from "@/lib/db-pg";
+import { query, queryOne, num } from "@/lib/db-pg";
+
 export const dynamic = "force-dynamic";
+
 export async function GET() {
   const result: Record<string, unknown> = {};
+
+  // ---- /admin/products ----
   try {
-    const p = await query('SELECT * FROM "Product" LIMIT 3');
+    const p = await query(`
+      SELECT p.*, c.name as "categoryName", c.slug as "categorySlug",
+             (SELECT COUNT(*) FROM "ProductImage" pi WHERE pi."productId" = p.id) as "imageCount"
+      FROM "Product" p
+      LEFT JOIN "Category" c ON p."categoryId" = c.id
+      LIMIT 3
+    `);
     result.products = { ok: true, count: p.length, first: p[0]?.name };
-  } catch (e: any) { result.products = { ok: false, error: e?.message?.slice(0, 200) }; }
+  } catch (e: any) { result.products = { ok: false, error: e?.message?.slice(0, 300) }; }
+
   try {
-    const u = await query('SELECT * FROM "User" LIMIT 3');
-    result.users = { ok: true, count: u.length };
-  } catch (e: any) { result.users = { ok: false, error: e?.message?.slice(0, 200) }; }
+    const c = await queryOne('SELECT COUNT(*) as c FROM "Product"');
+    result.productsCount = { ok: true, raw: c, countNum: num((c as any)?.c) };
+  } catch (e: any) { result.productsCount = { ok: false, error: e?.message?.slice(0, 300) }; }
+
+  // ---- /admin/customers (User with orders aggregated) ----
   try {
-    const c = await query('SELECT * FROM "Category" LIMIT 3');
-    result.categories = { ok: true, count: c.length };
-  } catch (e: any) { result.categories = { ok: false, error: e?.message?.slice(0, 200) }; }
+    const u = await query(`
+      SELECT u.*, COALESCE(
+        json_agg(o) FILTER (WHERE o.id IS NOT NULL), '[]'
+      ) as orders
+      FROM "User" u
+      LEFT JOIN "Order" o ON o."userId" = u.id
+      GROUP BY u.id
+      LIMIT 3
+    `);
+    result.usersWithOrders = { ok: true, count: u.length, firstOrders: (u[0] as any)?.orders?.length };
+  } catch (e: any) { result.usersWithOrders = { ok: false, error: e?.message?.slice(0, 300) }; }
+
+  // ---- /admin/categories (with parent, products count, children count) ----
   try {
-    const v = await query('SELECT * FROM "ProductVariant" LIMIT 3');
-    result.variants = { ok: true, count: v.length };
-  } catch (e: any) { result.variants = { ok: false, error: e?.message?.slice(0, 200) }; }
+    const c = await query(`
+      SELECT c.*, p.name as "parentName",
+             (SELECT COUNT(*) FROM "Product" pr WHERE pr."categoryId" = c.id) as "productCount",
+             (SELECT COUNT(*) FROM "Category" ch WHERE ch."parentId" = c.id) as "childCount"
+      FROM "Category" c
+      LEFT JOIN "Category" p ON c."parentId" = p.id
+    `);
+    result.categoriesWithCounts = { ok: true, count: c.length };
+  } catch (e: any) { result.categoriesWithCounts = { ok: false, error: e?.message?.slice(0, 300) }; }
+
+  // ---- /admin/inventory (variant with product) ----
   try {
-    const s = await query('SELECT * FROM "Sale" LIMIT 3');
-    result.sales = { ok: true, count: s.length };
-  } catch (e: any) { result.sales = { ok: false, error: e?.message?.slice(0, 200) }; }
+    const v = await query(`
+      SELECT pv.*, p.name as "productName", p.slug as "productSlug", p.id as "productId"
+      FROM "ProductVariant" pv
+      LEFT JOIN "Product" p ON pv."productId" = p.id
+      LIMIT 3
+    `);
+    result.variantsWithProduct = { ok: true, count: v.length };
+  } catch (e: any) { result.variantsWithProduct = { ok: false, error: e?.message?.slice(0, 300) }; }
+
+  // ---- /admin/sales (with items + createdBy) ----
   try {
-    const cp = await query('SELECT * FROM "Coupon" LIMIT 3');
-    result.coupons = { ok: true, count: cp.length };
-  } catch (e: any) { result.coupons = { ok: false, error: e?.message?.slice(0, 200) }; }
+    const s = await query(`
+      SELECT s.*, COALESCE(
+        json_agg(si) FILTER (WHERE si.id IS NOT NULL), '[]'
+      ) as items,
+      u.name as "createdByName", u.email as "createdByEmail"
+      FROM "Sale" s
+      LEFT JOIN "SaleItem" si ON si."saleId" = s.id
+      LEFT JOIN "User" u ON u.id = s."createdById"
+      GROUP BY s.id, u.name, u.email
+      LIMIT 3
+    `);
+    result.salesWithItems = { ok: true, count: s.length, firstItems: (s[0] as any)?.items?.length, firstCreatedBy: (s[0] as any)?.createdByName };
+  } catch (e: any) { result.salesWithItems = { ok: false, error: e?.message?.slice(0, 300) }; }
+
+  // Check if Sale has the expected columns
   try {
-    const al = await query('SELECT * FROM "AuditLog" LIMIT 3');
-    result.audit = { ok: true, count: al.length };
-  } catch (e: any) { result.audit = { ok: false, error: e?.message?.slice(0, 200) }; }
+    const col = await queryOne(`
+      SELECT column_name FROM information_schema.columns
+      WHERE table_name = 'Sale' AND column_name IN ('pins', 'home', 'allowFlawOnHome', 'countdown', 'bundleSavingOnSale', 'blockPromoCodes', 'headline', 'subheadline', 'announcement', 'revision', 'defaultPct', 'createdById', 'kind', 'status', 'startsAt', 'endsAt', 'endedAt')
+      ORDER BY column_name
+    `);
+    result.saleColumns = { ok: true, has: col };
+  } catch (e: any) { result.saleColumns = { ok: false, error: e?.message?.slice(0, 300) }; }
+
+  try {
+    const cols = await query(`
+      SELECT column_name FROM information_schema.columns
+      WHERE table_name = 'Sale' ORDER BY ordinal_position
+    `);
+    result.saleAllColumns = { ok: true, cols: cols.map((r: any) => r.column_name) };
+  } catch (e: any) { result.saleAllColumns = { ok: false, error: e?.message?.slice(0, 300) }; }
+
+  // ---- /admin/seo ----
+  try {
+    const so = await query('SELECT * FROM "SeoOverride" LIMIT 3');
+    result.seoOverrides = { ok: true, count: so.length };
+  } catch (e: any) { result.seoOverrides = { ok: false, error: e?.message?.slice(0, 300) }; }
+
+  // ---- /admin/staff (users with auditLogs count) ----
+  try {
+    const u = await query(`
+      SELECT u.*, (SELECT COUNT(*) FROM "AuditLog" al WHERE al."actorId" = u.id) as "auditLogCount"
+      FROM "User" u
+      LIMIT 3
+    `);
+    result.staffWithAudit = { ok: true, count: u.length, firstAuditCount: (u[0] as any)?.auditLogCount };
+  } catch (e: any) { result.staffWithAudit = { ok: false, error: e?.message?.slice(0, 300) }; }
+
+  // ---- /admin/audit (logs with actor) ----
+  try {
+    const l = await query(`
+      SELECT al.*, u.name as "actorName", u.email as "actorEmail", u.role as "actorRole"
+      FROM "AuditLog" al
+      LEFT JOIN "User" u ON al."actorId" = u.id
+      LIMIT 3
+    `);
+    result.auditWithActor = { ok: true, count: l.length };
+  } catch (e: any) { result.auditWithActor = { ok: false, error: e?.message?.slice(0, 300) }; }
+
+  // Distinct actions/entities for audit page
+  try {
+    const d = await query(`
+      SELECT action, COUNT(*) as c FROM "AuditLog" WHERE action IS NOT NULL GROUP BY action
+    `);
+    result.distinctActions = { ok: true, count: d.length };
+  } catch (e: any) { result.distinctActions = { ok: false, error: e?.message?.slice(0, 300) }; }
+
+  try {
+    const e = await query(`
+      SELECT "entityType", COUNT(*) as c FROM "AuditLog" WHERE "entityType" IS NOT NULL GROUP BY "entityType"
+    `);
+    result.distinctEntities = { ok: true, count: e.length };
+  } catch (e: any) { result.distinctEntities = { ok: false, error: e?.message?.slice(0, 300) }; }
+
   return NextResponse.json(result, { status: 200 });
 }
