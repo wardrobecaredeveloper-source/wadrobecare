@@ -14,7 +14,7 @@ export function AdminLoginForm() {
   const router = useRouter()
   const searchParams = useSearchParams()
   const callbackUrl = searchParams.get('callbackUrl') || '/admin'
-  const [email, setEmail] = useState('admin@wardrobecare.com')
+  const [email, setEmail] = useState('wardrobecare@gmail.com')
   const [password, setPassword] = useState('')
   const [loading, setLoading] = useState(false)
 
