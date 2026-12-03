@@ -1,5 +1,9 @@
 'use client'
 
+// IMPORTANT: this import must run BEFORE any next-auth import so that
+// globalThis.Buffer is set before the jose JWT library evaluates.
+import '@/lib/buffer-polyfill.client'
+
 import { SessionProvider } from 'next-auth/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { useState, ReactNode } from 'react'
