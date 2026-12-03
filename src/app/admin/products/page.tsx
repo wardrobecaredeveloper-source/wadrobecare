@@ -81,21 +81,25 @@ export default async function AdminProductsPage({
       c.name AS "categoryName",
       c.slug AS "categorySlug",
       cp.name AS "categoryParentName",
+      img."firstImageUrl" AS "firstImageUrl",
       (
-        SELECT json_agg(json_build_object('url', pi.url, 'altText', pi."altText", 'position', pi.position, 'id', pi.id))
-        FROM "ProductImage" pi
-        WHERE pi."productId" = p.id
-        ORDER BY pi.position ASC
-        LIMIT 1
-      ) AS "firstImage",
-      (
-        SELECT json_agg(json_build_object('stock', pv.stock, 'lowStockThreshold', pv."lowStockThreshold"))
+        SELECT COALESCE(
+          json_agg(json_build_object('stock', pv.stock, 'lowStockThreshold', pv."lowStockThreshold")),
+          '[]'
+        )
         FROM "ProductVariant" pv
         WHERE pv."productId" = p.id
       ) AS "variants"
     FROM "Product" p
     LEFT JOIN "Category" c ON p."categoryId" = c.id
     LEFT JOIN "Category" cp ON c."parentId" = cp.id
+    LEFT JOIN LATERAL (
+      SELECT pi.url AS "firstImageUrl"
+      FROM "ProductImage" pi
+      WHERE pi."productId" = p.id
+      ORDER BY pi.position ASC
+      LIMIT 1
+    ) img ON true
     ${whereSql}
     ORDER BY p."createdAt" DESC
     LIMIT $${paramIdx} OFFSET $${paramIdx + 1}
@@ -148,7 +152,6 @@ export default async function AdminProductsPage({
   //   variants: { stock: number; lowStockThreshold: number }[]
   //   category: { name: string; parent: { name: string } | null }
   const serialized = products.map((p) => {
-    const firstImg = p.firstImage
     return {
       ...p,
       createdAt: p.createdAt instanceof Date ? p.createdAt.toISOString() : p.createdAt,
@@ -157,7 +160,7 @@ export default async function AdminProductsPage({
         name: p.categoryName || 'Uncategorized',
         parent: p.categoryParentName ? { name: p.categoryParentName } : null,
       },
-      images: firstImg ? [{ url: firstImg.url }] : [],
+      images: p.firstImageUrl ? [{ url: p.firstImageUrl }] : [],
       variants: Array.isArray(p.variants) ? p.variants : [],
     }
   })

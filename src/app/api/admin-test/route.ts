@@ -23,26 +23,30 @@ export async function GET() {
         c.name AS "categoryName",
         c.slug AS "categorySlug",
         cp.name AS "categoryParentName",
+        img."firstImageUrl" AS "firstImageUrl",
         (
-          SELECT json_agg(json_build_object('url', pi.url, 'altText', pi."altText", 'position', pi.position, 'id', pi.id))
-          FROM "ProductImage" pi
-          WHERE pi."productId" = p.id
-          ORDER BY pi.position ASC
-          LIMIT 1
-        ) AS "firstImage",
-        (
-          SELECT json_agg(json_build_object('stock', pv.stock, 'lowStockThreshold', pv."lowStockThreshold"))
+          SELECT COALESCE(
+            json_agg(json_build_object('stock', pv.stock, 'lowStockThreshold', pv."lowStockThreshold")),
+            '[]'
+          )
           FROM "ProductVariant" pv
           WHERE pv."productId" = p.id
         ) AS "variants"
       FROM "Product" p
       LEFT JOIN "Category" c ON p."categoryId" = c.id
       LEFT JOIN "Category" cp ON c."parentId" = cp.id
+      LEFT JOIN LATERAL (
+        SELECT pi.url AS "firstImageUrl"
+        FROM "ProductImage" pi
+        WHERE pi."productId" = p.id
+        ORDER BY pi.position ASC
+        LIMIT 1
+      ) img ON true
       WHERE p.status <> 'ARCHIVED'
       ORDER BY p."createdAt" DESC
       LIMIT 25 OFFSET 0
     `);
-    result.products = { ok: true, count: p.length, first: p[0]?.name, firstHasImage: !!(p[0] as any)?.firstImage, firstHasVariants: Array.isArray((p[0] as any)?.variants) };
+    result.products = { ok: true, count: p.length, first: p[0]?.name, firstHasImage: !!(p[0] as any)?.firstImageUrl, firstHasVariants: Array.isArray((p[0] as any)?.variants) };
   } catch (e: any) { result.products = { ok: false, error: e?.message?.slice(0, 600), stack: e?.stack?.slice(0, 1000) }; }
 
   try {
