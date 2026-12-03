@@ -69,7 +69,7 @@ export default async function AdminConsultationRequestsPage({
             slotDate: b.slotDate.toISOString().slice(0, 10),
             originalSlotDate: b.originalSlotDate ? b.originalSlotDate.toISOString().slice(0, 10) : null,
             rescheduledAt: b.rescheduledAt ? b.rescheduledAt.toISOString() : null,
-            createdAt: b.createdAt.toISOString(),
+            createdAt: (b.createdAt instanceof Date ? b.createdAt.toISOString() : b.createdAt),
             updatedAt: b.updatedAt.toISOString(),
             
           }))}

@@ -47,7 +47,7 @@ export default async function AdminPSFulfilmentPage({ searchParams }: { searchPa
             items: (itemsByRequest.get(r.id) ?? []).map((i) => ({
               id: i.id, name: i.name, size: i.size, price: i.price, decision: i.decision,
             })),
-            events: (eventsByRequest.get(r.id) ?? []).map((e) => ({ note: e.note, actorType: e.actorType, createdAt: e.createdAt.toISOString() })),
+            events: (eventsByRequest.get(r.id) ?? []).map((e) => ({ note: e.note, actorType: e.actorType, createdAt: (e.createdAt instanceof Date ? e.createdAt.toISOString() : e.createdAt) })),
           }))}
           settings={{
             deliveredFee: settings?.deliveredFee ?? 45000,

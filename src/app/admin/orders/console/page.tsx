@@ -109,7 +109,7 @@ export default async function AdminOrderConsolePage({
   const { id: focusId } = await searchParams
 
   const myNotifications = await query('SELECT id, type, title, body, link, read, "createdAt" FROM "Notification" WHERE "recipientId" = $1 ORDER BY "createdAt" DESC LIMIT 20', [admin]);
-  const notifs = myNotifications.map((n) => ({ ...n, createdAt: n.createdAt.toISOString() }))
+  const notifs = myNotifications.map((n) => ({ ...n, createdAt: (n.createdAt instanceof Date ? n.createdAt.toISOString() : n.createdAt) }))
 
   // Pull the 200 most recent orders — same as /admin/orders. Real data only,
   // no mocks. Items + statusHistory + payments + orderNotes all eager-loaded
@@ -150,7 +150,7 @@ export default async function AdminOrderConsolePage({
       internalNotes: o.internalNotes,
       notes: o.notes,
       tags: o.tags,
-      createdAt: o.createdAt.toISOString(),
+      createdAt: (o.createdAt instanceof Date ? o.createdAt.toISOString() : o.createdAt),
       items: o.items.map((it) => ({
         id: it.id,
         productName: it.productName,
@@ -167,7 +167,7 @@ export default async function AdminOrderConsolePage({
         id: h.id,
         status: h.status,
         note: h.note,
-        createdAt: h.createdAt.toISOString(),
+        createdAt: (h.createdAt instanceof Date ? h.createdAt.toISOString() : h.createdAt),
       })),
       payments: o.payments.map((p) => ({
         id: p.id,
@@ -183,7 +183,7 @@ export default async function AdminOrderConsolePage({
         body: n.body,
         pinned: n.pinned,
         authorName: n.author.name ?? 'Staff',
-        createdAt: n.createdAt.toISOString(),
+        createdAt: (n.createdAt instanceof Date ? n.createdAt.toISOString() : n.createdAt),
       })),
       hasKnownColor,
     }

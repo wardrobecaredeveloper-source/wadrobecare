@@ -42,9 +42,9 @@ export default async function AdminSalesPage({ searchParams }: { searchParams: S
       name: s.name,
       kind: s.kind === 'CAMPAIGN' ? 'CAMPAIGN' : 'CLEARANCE',
       status: s.status as any,
-      startsAt: s.startsAt?.toISOString() ?? null,
-      endsAt: s.endsAt?.toISOString() ?? null,
-      endedAt: s.endedAt?.toISOString() ?? null,
+      startsAt: (s.startsAt ? (s.startsAt instanceof Date ? (s.startsAt instanceof Date ? s.startsAt.toISOString() : s.startsAt) : s.startsAt) : null) ?? null,
+      endsAt: (s.endsAt ? (s.endsAt instanceof Date ? s.endsAt.toISOString() : s.endsAt) : null) ?? null,
+      endedAt: (s.endedAt ? (s.endedAt instanceof Date ? s.endedAt.toISOString() : s.endedAt) : null) ?? null,
       pct: s.defaultPct,
       items: s.items.map((it: any) => ({ productId: it.productId, pct: it.pct, reasonId: it.reasonId, note: it.note ?? '', flawPhotoUrl: it.flawPhotoUrl })),
       home: s.home,
@@ -128,7 +128,7 @@ export default async function AdminSalesPage({ searchParams }: { searchParams: S
                         <span>·</span>
                         <span>{sale.defaultPct}% default discount</span>
                         <span>·</span>
-                        <span>Starts {formatDateShort(sale.startsAt.toISOString())}</span>
+                        <span>Starts {formatDateShort((sale.startsAt instanceof Date ? sale.startsAt.toISOString() : sale.startsAt))}</span>
                         {sale.endsAt && (
                           <>
                             <span>·</span>

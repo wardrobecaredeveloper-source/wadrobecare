@@ -51,17 +51,17 @@ export default async function AdminOrdersPage({
   const { status, order: focusOrder } = await searchParams
   const admin = await requireAdmin()
   const myNotifications = await query('SELECT id, type, title, body, link, read, "createdAt" FROM "Notification" WHERE "recipientId" = $1 ORDER BY "createdAt" DESC LIMIT 20', [admin]);
-  const notifs = myNotifications.map((n) => ({ ...n, createdAt: n.createdAt.toISOString() }))
+  const notifs = myNotifications.map((n) => ({ ...n, createdAt: (n.createdAt instanceof Date ? n.createdAt.toISOString() : n.createdAt) }))
   const activeStatus = (status ?? 'ALL').toUpperCase()
 
   const orders = await query('SELECT * FROM "Order"')
 
   const serializedOrders: OrderWithDetails[] = orders.map((o) => ({
     ...o,
-    createdAt: o.createdAt.toISOString(),
+    createdAt: (o.createdAt instanceof Date ? o.createdAt.toISOString() : o.createdAt),
     statusHistory: o.statusHistory.map((h) => ({
       ...h,
-      createdAt: h.createdAt.toISOString(),
+      createdAt: (h.createdAt instanceof Date ? h.createdAt.toISOString() : h.createdAt),
     })),
   }))
 

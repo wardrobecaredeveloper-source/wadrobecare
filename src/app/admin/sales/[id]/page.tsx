@@ -36,10 +36,10 @@ export default async function SaleDetailPage({ params }: { params: Params }) {
   // Serialise dates for client
   const serialised = {
     ...sale,
-    startsAt: sale.startsAt.toISOString(),
-    endsAt: sale.endsAt?.toISOString() ?? null,
-    endedAt: sale.endedAt?.toISOString() ?? null,
-    createdAt: sale.createdAt.toISOString(),
+    startsAt: (sale.startsAt instanceof Date ? sale.startsAt.toISOString() : sale.startsAt),
+    endsAt: (sale.endsAt ? (sale.endsAt instanceof Date ? sale.endsAt.toISOString() : sale.endsAt) : null) ?? null,
+    endedAt: (sale.endedAt ? (sale.endedAt instanceof Date ? sale.endedAt.toISOString() : sale.endedAt) : null) ?? null,
+    createdAt: (sale.createdAt instanceof Date ? sale.createdAt.toISOString() : sale.createdAt),
     updatedAt: sale.updatedAt.toISOString(),
     items: sale.items.map((item) => ({
       ...item,
@@ -50,7 +50,7 @@ export default async function SaleDetailPage({ params }: { params: Params }) {
     })),
     events: sale.events.map((e) => ({
       ...e,
-      createdAt: e.createdAt.toISOString(),
+      createdAt: (e.createdAt instanceof Date ? e.createdAt.toISOString() : e.createdAt),
     })),
   }
 

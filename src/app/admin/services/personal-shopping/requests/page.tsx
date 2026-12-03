@@ -89,7 +89,7 @@ export default async function AdminPSRequestsPage({ searchParams }: { searchPara
             events: (eventsByRequest.get(r.id) ?? []).map((e) => ({
               note: e.note,
               actorType: e.actorType,
-              createdAt: e.createdAt.toISOString(),
+              createdAt: (e.createdAt instanceof Date ? e.createdAt.toISOString() : e.createdAt),
             })),
           }))}
           stylists={stylists.map((s) => ({ id: s.id, name: s.name || s.email, role: s.role }))}

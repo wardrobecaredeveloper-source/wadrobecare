@@ -135,7 +135,7 @@ export default async function SmsDiagnosticPage() {
               {recent.length > 0 && (
                 <span className="ml-2 text-sm font-normal text-muted-foreground">
                   Last 30 — {sent} sent, {failed} failed
-                  {last && ` · most recent: ${last.createdAt.toISOString().replace('T', ' ').slice(0, 19)} UTC`}
+                  {last && ` · most recent: ${(last.createdAt instanceof Date ? last.createdAt.toISOString() : last.createdAt).replace('T', ' ').slice(0, 19)} UTC`}
                 </span>
               )}
             </CardTitle>
@@ -166,7 +166,7 @@ export default async function SmsDiagnosticPage() {
                     {recent.map((r) => (
                       <tr key={r.id} className="border-b last:border-0">
                         <td className="py-2 px-2 whitespace-nowrap text-xs text-muted-foreground">
-                          {r.createdAt.toISOString().replace('T', ' ').slice(0, 19)}
+                          {(r.createdAt instanceof Date ? r.createdAt.toISOString() : r.createdAt).replace('T', ' ').slice(0, 19)}
                         </td>
                         <td className="py-2 px-2 whitespace-nowrap">{r.reason}</td>
                         <td className="py-2 px-2 whitespace-nowrap text-xs">

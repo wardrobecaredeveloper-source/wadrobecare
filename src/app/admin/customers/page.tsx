@@ -38,7 +38,7 @@ export default async function AdminCustomersPage({
   const myNotifications = await query('SELECT id, type, title, body, link, read, "createdAt" FROM "Notification" WHERE "recipientId" = $1 ORDER BY "createdAt" DESC LIMIT 20', [admin]);
   const notifs = myNotifications.map((n) => ({
     ...n,
-    createdAt: n.createdAt.toISOString(),
+    createdAt: (n.createdAt instanceof Date ? n.createdAt.toISOString() : n.createdAt),
   }))
 
   const rows = customers.map((c) => {

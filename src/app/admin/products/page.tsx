@@ -62,7 +62,7 @@ export default async function AdminProductsPage({
   }
 
   const [products, totalCount] = await Promise.all([
-    query('SELECT * FROM "Product"'),
+    query(`SELECT p.*, c.name as "categoryName", c.slug as "categorySlug", (SELECT COUNT(*) FROM "ProductImage" pi WHERE pi."productId" = p.id) as "imageCount", (SELECT string_agg(DISTINCT pv.size, ',') FROM "ProductVariant" pv WHERE pv."productId" = p.id) as "sizes" FROM "Product" p LEFT JOIN "Category" c ON p."categoryId" = c.id`),
     queryOne('SELECT COUNT(*) as c FROM "Product"'),
   ])
 
@@ -72,25 +72,20 @@ export default async function AdminProductsPage({
   // Flatten categories for the filter dropdown
   const categoryOptions = categories.flatMap((c) => [
     { id: c.id, name: c.name },
-    ...c.children.map((ch) => ({ id: ch.id, name: `${c.name} → ${ch.name}` })),
+
   ])
 
   const myNotifications = await query('SELECT id, type, title, body, link, read, "createdAt" FROM "Notification" WHERE "recipientId" = $1 ORDER BY "createdAt" DESC LIMIT 20', [admin]);
   const notifs = myNotifications.map((n) => ({
     ...n,
-    createdAt: n.createdAt.toISOString(),
+    createdAt: (n.createdAt instanceof Date ? n.createdAt.toISOString() : n.createdAt),
   }))
 
   // Serialize for client
   const serialized = products.map((p) => ({
     ...p,
-    createdAt: p.createdAt.toISOString(),
-    category: {
-      name: p.category.name,
-      parent: p.category.parent ? { name: p.category.parent.name } : null,
-    },
-    images: p.images.map((img) => ({ url: img.url })),
-    variants: p.variants.map((v) => ({ stock: v.stock, lowStockThreshold: v.lowStockThreshold })),
+    createdAt: (p.createdAt instanceof Date ? p.createdAt.toISOString() : p.createdAt),
+    categoryName: p.categoryName || 'Uncategorized',
   }))
 
   const emptyMsg = q

@@ -219,7 +219,7 @@ export function ProductsTable({
                   const totalStock = p.variants.reduce((s, v) => s + v.stock, 0)
                   const lowStock = p.variants.some((v) => v.stock <= (v.lowStockThreshold ?? 5))
                   const outOfStock = totalStock <= 0
-                  const catName = p.category.parent?.name ?? p.category.name
+                  const catName = p.category.parent?.name ?? p.categoryName
                   return (
                     <TableRow key={p.id} data-selected={selected.has(p.id)}>
                       <TableCell className="pl-6">

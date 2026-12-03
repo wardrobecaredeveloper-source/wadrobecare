@@ -56,7 +56,7 @@ export default async function AdminCustomerDetailPage({
     body: n.body,
     pinned: n.pinned,
     authorName: n.author?.name ?? 'Unknown',
-    createdAt: n.createdAt.toISOString(),
+    createdAt: (n.createdAt instanceof Date ? n.createdAt.toISOString() : n.createdAt),
   }))
 
   return (

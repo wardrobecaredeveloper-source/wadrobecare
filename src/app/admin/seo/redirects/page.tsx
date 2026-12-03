@@ -21,7 +21,7 @@ export default async function SeoRedirectsPage() {
 
   const serialised = redirects.map((r) => ({
     ...r,
-    createdAt: r.createdAt.toISOString(),
+    createdAt: (r.createdAt instanceof Date ? r.createdAt.toISOString() : r.createdAt),
   }))
 
   return (

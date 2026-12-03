@@ -53,7 +53,7 @@ export default async function AdminNotificationsPage() {
                 body: n.body,
                 link: n.link,
                 read: n.read,
-                createdAt: n.createdAt.toISOString(),
+                createdAt: (n.createdAt instanceof Date ? n.createdAt.toISOString() : n.createdAt),
               }}
             />
           ))
