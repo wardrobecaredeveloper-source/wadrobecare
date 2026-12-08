@@ -1,6 +1,6 @@
 'use server'
 import { getDb } from '@/lib/db-lazy'
-import { query, queryOne } from '@/lib/db-pg'
+import { query, queryOne, num } from '@/lib/db-pg'
 
 import { generateOrderNumber, calculateDeliveryFee } from '@/lib/format'
 import { initializePaystackTransaction, verifyPaystackTransaction } from '@/lib/paystack/server'
@@ -37,15 +37,39 @@ export type CartLineInput = {
 
 export async function getCartLinesWithProducts(lines: CartLineInput[]) {
   if (!lines.length) return []
-  const products = await (await getDb()).product.findMany({
-    where: { id: { in: lines.map((l) => l.productId) } },
-    select: {
-      ...PRODUCT_SELECT_BASE,
-      images: { orderBy: { position: 'asc' }, take: 1, select: { id: true, url: true, altText: true, position: true, productId: true } },
-      variants: true,
-      category: { select: CATEGORY_SELECT_BASE },
-    },
-  })
+  // Fetch products via raw pg with images, variants, and category in one query each.
+  const productIds = lines.map((l) => l.productId)
+  const products = await query<any>(`
+    SELECT
+      p.id, p.name, p.slug, p.price, p."salePrice", p.sku, p."categoryId",
+      p.published, p.featured, p."outOfStock", p.status,
+      c.name AS "categoryName",
+      COALESCE((
+        SELECT json_agg(json_build_object('id', pi.id, 'url', pi.url, 'altText', pi."altText", 'position', pi.position, 'productId', pi."productId"))
+        FROM "ProductImage" pi WHERE pi."productId" = p.id
+        ORDER BY pi.position ASC
+      ), '[]') AS images,
+      COALESCE((
+        SELECT json_agg(json_build_object('id', pv.id, 'size', pv.size, 'sku', pv.sku, 'price', pv.price, 'stock', pv.stock, 'color', pv.color))
+        FROM "ProductVariant" pv WHERE pv."productId" = p.id
+      ), '[]') AS variants
+    FROM "Product" p
+    LEFT JOIN "Category" c ON c.id = p."categoryId"
+    WHERE p.id = ANY($1::text[])
+  `, [productIds])
+
+  // Coerce numeric fields (pg returns them as strings)
+  for (const p of products) {
+    p.price = num(p.price)
+    p.salePrice = p.salePrice != null ? num(p.salePrice) : null
+    p.images = Array.isArray(p.images) ? p.images : []
+    p.variants = Array.isArray(p.variants) ? p.variants.map((v: any) => ({
+      ...v,
+      price: v.price != null ? num(v.price) : null,
+      stock: num(v.stock),
+    })) : []
+    p.category = p.categoryName ? { name: p.categoryName } : null
+  }
 
   // Get campaign prices for all products in the cart
   const { batchCurrentPrices } = await import('@/lib/pricing')
@@ -82,7 +106,7 @@ export async function getCartLinesWithProducts(lines: CartLineInput[]) {
         inStock: variant ? variant.stock > 0 : p.variants.some((v) => v.stock > 0),
         maxQuantity: variant?.stock ?? Math.max(...p.variants.map((v) => v.stock), 0),
         categoryId: p.categoryId,
-        categoryName: p.category.name,
+        categoryName: p.category?.name,
         // Campaign metadata for display
         isCampaignPrice: campaignPrice?.isCampaignPrice ?? false,
         campaignDiscountPct: campaignPrice?.discountPct ?? 0,
@@ -110,15 +134,22 @@ export async function subscribeToNewsletter(formData: FormData) {
     return { ok: false, error: 'Please enter a valid email.' }
   }
   try {
-    await (await getDb()).newsletterSubscriber.upsert({
-      where: { email: parsed.data.email.toLowerCase() },
-      update: { active: true },
-      create: {
-        email: parsed.data.email.toLowerCase(),
-        name: parsed.data.name,
-        source: 'footer',
-      },
-    })
+    // Upsert via raw pg — check then insert/update
+    const emailLower = parsed.data.email.toLowerCase()
+    const existing = await queryOne<any>(
+      `SELECT id FROM "NewsletterSubscriber" WHERE email = $1`,
+      [emailLower],
+    )
+    if (existing) {
+      await query(`UPDATE "NewsletterSubscriber" SET active = true, "updatedAt" = NOW() WHERE email = $1`, [emailLower])
+    } else {
+      const newId = crypto.randomUUID()
+      await query(
+        `INSERT INTO "NewsletterSubscriber" (id, email, name, source, active, "createdAt", "updatedAt")
+         VALUES ($1, $2, $3, 'footer', true, NOW(), NOW())`,
+        [newId, emailLower, parsed.data.name ?? null],
+      )
+    }
     return { ok: true }
   } catch (e) {
     return { ok: false, error: 'Could not subscribe. Try again.' }
@@ -177,15 +208,37 @@ export async function createOrder(formData: FormData | Record<string, any>): Pro
   }
 
   // Fetch products server-side to recompute totals — never trust client prices
-  const products = await (await getDb()).product.findMany({
-    where: { id: { in: data.lines.map((l) => l.productId) } },
-    select: {
-      ...PRODUCT_SELECT_BASE,
-      variants: true,
-      category: { select: CATEGORY_SELECT_BASE },
-      images: { take: 1, orderBy: { position: 'asc' }, select: { id: true, url: true, altText: true, position: true, productId: true } },
-    },
-  })
+  const products = await query<any>(`
+    SELECT
+      p.id, p.name, p.slug, p.price, p."salePrice", p.sku, p."categoryId",
+      c.name AS "categoryName",
+      COALESCE((
+        SELECT json_agg(json_build_object('id', pi.id, 'url', pi.url, 'altText', pi."altText", 'position', pi.position))
+        FROM "ProductImage" pi WHERE pi."productId" = p.id
+        ORDER BY pi.position ASC
+        LIMIT 1
+      ), '[]') AS images,
+      COALESCE((
+        SELECT json_agg(json_build_object('id', pv.id, 'size', pv.size, 'sku', pv.sku, 'price', pv.price, 'stock', pv.stock, 'color', pv.color))
+        FROM "ProductVariant" pv WHERE pv."productId" = p.id
+      ), '[]') AS variants
+    FROM "Product" p
+    LEFT JOIN "Category" c ON c.id = p."categoryId"
+    WHERE p.id = ANY($1::text[])
+  `, [data.lines.map((l) => l.productId)])
+
+  // Coerce numeric fields
+  for (const p of products) {
+    p.price = num(p.price)
+    p.salePrice = p.salePrice != null ? num(p.salePrice) : null
+    p.images = Array.isArray(p.images) ? p.images : []
+    p.variants = Array.isArray(p.variants) ? p.variants.map((v: any) => ({
+      ...v,
+      price: v.price != null ? num(v.price) : null,
+      stock: num(v.stock),
+    })) : []
+    p.category = p.categoryName ? { name: p.categoryName } : null
+  }
 
   // Get campaign prices for all products — the server is the boss
   const { batchCurrentPrices } = await import('@/lib/pricing')
@@ -265,26 +318,32 @@ export async function createOrder(formData: FormData | Record<string, any>): Pro
   // Apply coupon if provided
   let discount = 0
   if (data.couponCode) {
-    const coupon = await (await getDb()).coupon.findUnique({ where: { code: data.couponCode.toUpperCase() } })
-    if (coupon && coupon.active && (!coupon.endsAt || coupon.endsAt > new Date())) {
-      if (coupon.minOrder && subtotal < coupon.minOrder) {
-        return { ok: false, error: `Coupon requires a minimum order of ₦${coupon.minOrder.toLocaleString()}.` }
+    const coupon = await queryOne<any>(
+      `SELECT * FROM "Coupon" WHERE code = $1`,
+      [data.couponCode.toUpperCase()],
+    )
+    if (coupon && coupon.active && (!coupon.endsAt || new Date(coupon.endsAt) > new Date())) {
+      const minOrder = num(coupon.minOrder)
+      const couponValue = num(coupon.value)
+      const maxDiscount = num(coupon.maxDiscount)
+      if (minOrder && subtotal < minOrder) {
+        return { ok: false, error: `Coupon requires a minimum order of ₦${minOrder.toLocaleString()}.` }
       }
       if (coupon.type === 'PERCENTAGE') {
-        discount = (subtotal * coupon.value) / 100
-        if (coupon.maxDiscount) discount = Math.min(discount, coupon.maxDiscount)
+        discount = (subtotal * couponValue) / 100
+        if (maxDiscount) discount = Math.min(discount, maxDiscount)
       } else {
-        discount = coupon.value
+        discount = couponValue
       }
     }
   }
 
   // Delivery fee
-  const settings = await (await getDb()).adminSettings.findUnique({ where: { id: 'singleton' } })
+  const settings = await queryOne<any>(`SELECT * FROM "AdminSettings" WHERE id = 'singleton'`)
   const deliveryFee = calculateDeliveryFee(
     subtotal - discount,
-    settings?.defaultDeliveryFee ?? 2500,
-    settings?.freeDeliveryThreshold ?? 500000,
+    num(settings?.defaultDeliveryFee) ?? 2500,
+    num(settings?.freeDeliveryThreshold) ?? 500000,
   )
 
   const total = Math.max(0, subtotal - discount + deliveryFee)
@@ -293,42 +352,103 @@ export async function createOrder(formData: FormData | Record<string, any>): Pro
   const session = await getSession()
   const orderNumber = generateOrderNumber()
   const reference = `${orderNumber}-${Date.now().toString(36)}`
+  const orderId = crypto.randomUUID()
 
-  const order = await (await getDb()).order.create({
-    data: {
-      orderNumber,
-      userId: session?.user?.id,
-      customerName: data.customerName,
-      email: data.email.toLowerCase(),
-      phone: data.phone,
-      whatsappNumber: data.whatsappNumber,
-      state: data.state,
-      city: data.city,
-      address: data.address,
-      deliveryInstructions: data.deliveryInstructions,
-      subtotal,
-      deliveryFee,
-      discount,
-      total,
-      couponCode: data.couponCode,
-      paymentMethod: data.paymentMethod,
-      status: data.paymentMethod === 'WHATSAPP' ? 'PENDING' : 'PENDING',
-      paymentStatus: 'PENDING',
-      items: { create: orderItemsData },
-      statusHistory: {
-        create: { status: 'PENDING', note: 'Order received' },
-      },
-      payments: data.paymentMethod === 'PAYSTACK' ? {
-        create: {
-          provider: 'PAYSTACK',
-          reference,
-          amount: total,
-          status: 'PENDING',
-        },
-      } : undefined,
-    },
-    include: { items: true },
-  })
+  // Insert the Order row
+  await query(
+    `INSERT INTO "Order" (
+      id, "orderNumber", "userId", "customerName", email, phone, "whatsappNumber",
+      state, city, address, "deliveryInstructions",
+      subtotal, "deliveryFee", discount, total,
+      "couponCode", "paymentMethod", status, "paymentStatus",
+      "createdAt", "updatedAt"
+    ) VALUES (
+      $1, $2, $3, $4, $5, $6, $7,
+      $8, $9, $10, $11,
+      $12, $13, $14, $15,
+      $16, $17, 'PENDING', 'PENDING',
+      NOW(), NOW()
+    )`,
+    [
+      orderId, orderNumber, session?.user?.id ?? null,
+      data.customerName, data.email.toLowerCase(), data.phone, data.whatsappNumber ?? null,
+      data.state, data.city, data.address, data.deliveryInstructions ?? null,
+      subtotal, deliveryFee, discount, total,
+      data.couponCode ?? null, data.paymentMethod,
+    ],
+  )
+
+  // Insert OrderItem rows (one INSERT per item)
+  for (const item of orderItemsData) {
+    const itemId = crypto.randomUUID()
+    await query(
+      `INSERT INTO "OrderItem" (
+        id, "orderId", "productId", "variantId",
+        "productName", "productSlug", "productImage", size, color, sku,
+        "unitPrice", quantity, "totalPrice", "createdAt"
+      ) VALUES (
+        $1, $2, $3, $4,
+        $5, $6, $7, $8, $9, $10,
+        $11, $12, $13, NOW()
+      )`,
+      [
+        itemId, orderId, item.productId, item.variantId ?? null,
+        item.productName, item.productSlug, item.productImage ?? null,
+        item.size ?? null, item.color ?? null, item.sku ?? null,
+        item.unitPrice, item.quantity, item.totalPrice,
+      ],
+    )
+  }
+
+  // Insert OrderStatusHistory row
+  const statusHistoryId = crypto.randomUUID()
+  await query(
+    `INSERT INTO "OrderStatusHistory" (id, "orderId", status, note, "createdAt")
+     VALUES ($1, $2, 'PENDING', 'Order received', NOW())`,
+    [statusHistoryId, orderId],
+  )
+
+  // Insert Payment row if Paystack
+  let paymentId: string | null = null
+  if (data.paymentMethod === 'PAYSTACK') {
+    paymentId = crypto.randomUUID()
+    await query(
+      `INSERT INTO "Payment" (id, "orderId", provider, reference, amount, status, "createdAt", "updatedAt")
+       VALUES ($1, $2, 'PAYSTACK', $3, $4, 'PENDING', NOW(), NOW())`,
+      [paymentId, orderId, reference, total],
+    )
+  }
+
+  // Build the order object that the email/SMS helpers expect
+  const order: any = {
+    id: orderId,
+    orderNumber,
+    userId: session?.user?.id ?? null,
+    customerName: data.customerName,
+    email: data.email.toLowerCase(),
+    phone: data.phone,
+    whatsappNumber: data.whatsappNumber,
+    state: data.state,
+    city: data.city,
+    address: data.address,
+    subtotal,
+    deliveryFee,
+    discount,
+    total,
+    couponCode: data.couponCode,
+    paymentMethod: data.paymentMethod,
+    status: 'PENDING',
+    paymentStatus: 'PENDING',
+    items: orderItemsData.map((it) => ({
+      productName: it.productName,
+      productSlug: it.productSlug,
+      quantity: it.quantity,
+      unitPrice: it.unitPrice,
+      totalPrice: it.totalPrice,
+      size: it.size,
+      sku: it.sku,
+    })),
+  }
 
   // ── Transactional emails: customer confirmation + owner alert ──
   // sendEmail never throws and skips instantly when RESEND_API_KEY is not
@@ -425,14 +545,48 @@ export type VerifyResult =
 export async function verifyPayment(reference: string): Promise<VerifyResult> {
   if (!reference) return { ok: false, error: 'Missing payment reference.' }
 
-  const payment = await (await getDb()).payment.findUnique({
-    where: { reference },
-    include: { order: { include: { items: true } } },
-  })
+  // Fetch payment + order + items via raw pg with json_agg
+  const payment = await queryOne<any>(`
+    SELECT
+      p.*,
+      o.*,
+      COALESCE((
+        SELECT json_agg(json_build_object(
+          'id', oi.id, 'orderId', oi."orderId", 'productId', oi."productId",
+          'variantId', oi."variantId", 'quantity', oi.quantity
+        ))
+        FROM "OrderItem" oi WHERE oi."orderId" = o.id
+      ), '[]') AS items
+    FROM "Payment" p
+    JOIN "Order" o ON o.id = p."orderId"
+    WHERE p.reference = $1
+  `, [reference])
+
   if (!payment) return { ok: false, error: 'Payment not found.' }
 
-  if (payment.verified) {
-    return { ok: true, orderNumber: payment.order.orderNumber, status: payment.order.status, total: payment.order.total }
+  // Restructure: payment.order is the order object
+  const order: any = {
+    id: payment.orderId,
+    orderNumber: payment.orderNumber,
+    customerName: payment.customerName,
+    email: payment.email,
+    phone: payment.phone,
+    total: num(payment.total),
+    status: payment.status,
+    paymentStatus: payment.paymentStatus,
+  }
+  const paymentRow: any = {
+    id: payment.id,
+    amount: num(payment.amount),
+    verified: payment.verified,
+    orderId: payment.orderId,
+    reference: payment.reference,
+  }
+  ;(paymentRow as any).order = order
+  ;(paymentRow as any).order.items = Array.isArray(payment.items) ? payment.items : []
+
+  if (paymentRow.verified) {
+    return { ok: true, orderNumber: order.orderNumber, status: order.status, total: order.total }
   }
 
   const verifyResp = await verifyPaystackTransaction(reference)
@@ -444,66 +598,58 @@ export async function verifyPayment(reference: string): Promise<VerifyResult> {
   const paidAmount = verifyResp.data.amount / 100 // kobo → naira
 
   // Verify amount matches (skip for mock)
-  if (!isMock && Math.abs(paidAmount - payment.amount) > 1) {
-    await (await getDb()).payment.update({
-      where: { id: payment.id },
-      data: {
-        status: 'FAILED',
-        rawResponse: JSON.stringify(verifyResp),
-      },
-    })
+  if (!isMock && Math.abs(paidAmount - paymentRow.amount) > 1) {
+    await query(
+      `UPDATE "Payment" SET status = 'FAILED', "rawResponse" = $1, "updatedAt" = NOW() WHERE id = $2`,
+      [JSON.stringify(verifyResp), paymentRow.id],
+    )
     return { ok: false, error: 'Payment amount mismatch.' }
   }
 
   if (verifyResp.data.status !== 'success' && !isMock) {
-    await (await getDb()).payment.update({
-      where: { id: payment.id },
-      data: { status: 'FAILED', rawResponse: JSON.stringify(verifyResp) },
-    })
+    await query(
+      `UPDATE "Payment" SET status = 'FAILED', "rawResponse" = $1, "updatedAt" = NOW() WHERE id = $2`,
+      [JSON.stringify(verifyResp), paymentRow.id],
+    )
     return { ok: false, error: 'Payment was not successful.' }
   }
 
   // Mark payment verified — THIS is the only place an order becomes paid
-  await db.$transaction(async (tx) => {
-    await tx.payment.update({
-      where: { id: payment.id },
-      data: {
-        status: 'SUCCESS',
-        verified: true,
-        paidAt: new Date(),
-        rawResponse: JSON.stringify(verifyResp),
-      },
-    })
+  // Use individual UPDATEs (Cloudflare Workers can't use Prisma transactions).
+  await query(
+    `UPDATE "Payment" SET status = 'SUCCESS', verified = true, "paidAt" = NOW(), "rawResponse" = $1, "updatedAt" = NOW() WHERE id = $2`,
+    [JSON.stringify(verifyResp), paymentRow.id],
+  )
 
-    await tx.order.update({
-      where: { id: payment.orderId },
-      data: {
-        status: 'PAID',
-        paymentStatus: 'SUCCESS',
-        statusHistory: {
-          create: { status: 'PAID', note: 'Payment confirmed' },
-        },
-      },
-    })
+  await query(
+    `UPDATE "Order" SET status = 'PAID', "paymentStatus" = 'SUCCESS', "updatedAt" = NOW() WHERE id = $1`,
+    [paymentRow.orderId],
+  )
 
-    // Decrement stock for each order item
-    for (const item of payment.order.items) {
-      if (item.variantId) {
-        await tx.productVariant.update({
-          where: { id: item.variantId },
-          data: { stock: { decrement: item.quantity } },
-        })
-      }
+  // Insert PAID status history
+  const statusHistoryId = crypto.randomUUID()
+  await query(
+    `INSERT INTO "OrderStatusHistory" (id, "orderId", status, note, "createdAt")
+     VALUES ($1, $2, 'PAID', 'Payment confirmed', NOW())`,
+    [statusHistoryId, paymentRow.orderId],
+  )
+
+  // Decrement stock for each order item
+  for (const item of (paymentRow.order.items || [])) {
+    if (item.variantId) {
+      await query(
+        `UPDATE "ProductVariant" SET stock = stock - $1 WHERE id = $2`,
+        [item.quantity, item.variantId],
+      )
     }
-  })
+  }
 
-  // ── Payment receipt email (guarded: only reached when payment was not
-  // previously verified, so duplicate verifications never double-send) ──
+  // ── Payment receipt email ──
   try {
-    const receiptSettings = await (await getDb()).adminSettings.findUnique({ where: { id: 'singleton' } })
+    const receiptSettings = await queryOne<any>(`SELECT * FROM "AdminSettings" WHERE id = 'singleton'`)
     await sendPaymentReceipt(
-      payment.order as unknown as EmailOrder,
-      payment.order.items as unknown as EmailOrderItem[],
+      order as unknown as EmailOrder,
+      (paymentRow.order.items || []) as unknown as EmailOrderItem[],
       { reference, paidAt: new Date() },
       receiptSettings?.supportEmail ?? undefined,
     )
@@ -511,7 +657,7 @@ export async function verifyPayment(reference: string): Promise<VerifyResult> {
     console.error('[email] receipt flow error:', e?.message)
   }
 
-  return { ok: true, orderNumber: payment.order.orderNumber, status: 'PAID', total: payment.order.total }
+  return { ok: true, orderNumber: order.orderNumber, status: 'PAID', total: order.total }
 }
 
 // ============================================================
@@ -520,13 +666,40 @@ export async function verifyPayment(reference: string): Promise<VerifyResult> {
 
 export async function trackOrder(orderNumber: string) {
   if (!orderNumber) return null
-  const order = await (await getDb()).order.findUnique({
-    where: { orderNumber: orderNumber.trim().toUpperCase() },
-    include: {
-      items: true,
-      statusHistory: { orderBy: { createdAt: 'asc' } },
-    },
-  })
+  const order = await queryOne<any>(`
+    SELECT
+      o.*,
+      COALESCE((
+        SELECT json_agg(json_build_object(
+          'id', oi.id, 'productName', oi."productName", 'productSlug', oi."productSlug",
+          'productImage', oi."productImage", 'size', oi.size, 'sku', oi.sku,
+          'unitPrice', oi."unitPrice", 'quantity', oi.quantity, 'totalPrice', oi."totalPrice"
+        ) ORDER BY oi.id)
+        FROM "OrderItem" oi WHERE oi."orderId" = o.id
+      ), '[]') AS items,
+      COALESCE((
+        SELECT json_agg(json_build_object(
+          'id', sh.id, 'status', sh.status, 'note', sh.note, 'createdAt', sh."createdAt"
+        ) ORDER BY sh."createdAt" ASC)
+        FROM "OrderStatusHistory" sh WHERE sh."orderId" = o.id
+      ), '[]') AS "statusHistory"
+    FROM "Order" o
+    WHERE o."orderNumber" = $1
+  `, [orderNumber.trim().toUpperCase()])
+
+  if (!order) return null
+  // Coerce numeric fields
+  order.subtotal = num(order.subtotal)
+  order.deliveryFee = num(order.deliveryFee)
+  order.discount = num(order.discount)
+  order.total = num(order.total)
+  order.items = (Array.isArray(order.items) ? order.items : []).map((it: any) => ({
+    ...it,
+    unitPrice: num(it.unitPrice),
+    totalPrice: num(it.totalPrice),
+    quantity: num(it.quantity),
+  }))
+  order.statusHistory = Array.isArray(order.statusHistory) ? order.statusHistory : []
   return order
 }
 
@@ -582,108 +755,47 @@ const productSchema = z.object({
 })
 
 export async function adminCreateProduct(input: Record<string, any>) {
-  // Auth + permission gate
   const user = await requireStaffWithPermission('product.create')
-
   const parsed = productSchema.safeParse(input)
   if (!parsed.success) {
-    // Surface the FULL list of validation errors — not just the first
     const issues = parsed.error.issues.map((i) => `${i.path.join('.') || 'root'}: ${i.message}`).join(' · ')
     return { ok: false, error: `Validation failed: ${issues}` }
   }
   const data = parsed.data
   try {
-    // Pre-check for SKU uniqueness — fail with a clear message instead of a Prisma error
-    const existing = await (await getDb()).product.findUnique({ where: { sku: data.sku }, select: { id: true, name: true } })
-    if (existing) {
-      return { ok: false, error: `A product with SKU "${data.sku}" already exists (${existing.name}). Use a different SKU.` }
+    const existingSku = await queryOne<any>(`SELECT id, name FROM "Product" WHERE sku = $1`, [data.sku])
+    if (existingSku) return { ok: false, error: `A product with SKU "${data.sku}" already exists (${existingSku.name}). Use a different SKU.` }
+    const existingSlug = await queryOne<any>(`SELECT id, name FROM "Product" WHERE slug = $1`, [data.slug])
+    if (existingSlug) return { ok: false, error: `A product with slug "${data.slug}" already exists (${existingSlug.name}). Change the slug.` }
+
+    const newId = crypto.randomUUID()
+    await query(
+      `INSERT INTO "Product" (id, name, slug, description, features, material, fit, care, sku, price, "salePrice", "costPrice", "categoryId", "brandId", tags, featured, published, "outOfStock", status, "weightKg", "lengthCm", "widthCm", "heightCm", "freeShipping", "shippingClass", "seoTitle", "seoDescription", "seoKeywords", "createdAt", "updatedAt")
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,NOW(),NOW())`,
+      [newId, data.name, data.slug, data.description, data.features ?? null, data.material ?? null, data.fit ?? null, data.care ?? null, data.sku, Number(data.price)||0, data.salePrice!=null?Number(data.salePrice):null, data.costPrice!=null?Number(data.costPrice):null, data.categoryId, data.brandId||null, data.tags??null, !!data.featured, data.published!==false, !!data.outOfStock, data.status??'ACTIVE', data.weightKg!=null?Number(data.weightKg):null, data.lengthCm!=null?Number(data.lengthCm):null, data.widthCm!=null?Number(data.widthCm):null, data.heightCm!=null?Number(data.heightCm):null, !!data.freeShipping, data.shippingClass??null, data.seoTitle??null, data.seoDescription??null, data.seoKeywords??null],
+    )
+    const images: string[] = Array.isArray(data.images) ? data.images : []
+    for (let i = 0; i < images.length; i++) {
+      if (!images[i]) continue
+      await query(`INSERT INTO "ProductImage" (id, "productId", url, "altText", position, "createdAt") VALUES ($1,$2,$3,$4,$5,NOW())`, [crypto.randomUUID(), newId, images[i], data.name, i])
     }
-    const existingSlug = await (await getDb()).product.findUnique({ where: { slug: data.slug }, select: { id: true, name: true } })
-    if (existingSlug) {
-      return { ok: false, error: `A product with slug "${data.slug}" already exists (${existingSlug.name}). Change the slug.` }
+    const variants: any[] = Array.isArray(data.variants) ? data.variants : []
+    for (const v of variants) {
+      await query(`INSERT INTO "ProductVariant" (id, "productId", size, sku, barcode, price, stock, "lowStockThreshold", "imageUrl", "weightKg", "createdAt", "updatedAt") VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,NOW(),NOW())`, [crypto.randomUUID(), newId, v.size??null, v.sku??`${data.sku}-${v.size??'OS'}`, v.barcode??null, v.price!=null?Number(v.price):null, Number(v.stock)||0, Number(v.lowStockThreshold)||5, v.imageUrl??null, v.weightKg!=null?Number(v.weightKg):null])
     }
-
-    const created = await (await getDb()).product.create({
-      data: {
-        name: data.name,
-        slug: data.slug,
-        description: data.description,
-        features: data.features,
-        material: data.material,
-        fit: data.fit,
-        care: data.care,
-        sku: data.sku,
-        price: data.price,
-        salePrice: data.salePrice,
-        costPrice: data.costPrice,
-        categoryId: data.categoryId,
-        brandId: data.brandId || null,
-        tags: data.tags,
-        featured: data.featured ?? false,
-        published: data.published ?? true,
-        outOfStock: data.outOfStock ?? false,
-        status: data.status ?? 'ACTIVE',
-        weightKg: data.weightKg,
-        lengthCm: data.lengthCm,
-        widthCm: data.widthCm,
-        heightCm: data.heightCm,
-        freeShipping: data.freeShipping,
-        shippingClass: data.shippingClass,
-        seoTitle: data.seoTitle,
-        seoDescription: data.seoDescription,
-        seoKeywords: data.seoKeywords,
-        images: {
-          create: data.images.map((url, i) => ({ url, altText: data.name, position: i })),
-        },
-        variants: {
-          create: data.variants.map((v) => ({
-            size: v.size,
-            sku: v.sku ?? `${data.sku}-${v.size}`,
-            barcode: v.barcode,
-            price: v.price,
-            stock: v.stock,
-            lowStockThreshold: v.lowStockThreshold ?? 5,
-            imageUrl: v.imageUrl,
-            weightKg: v.weightKg,
-          })),
-        },
-      },
-      // Use explicit select to avoid fetching the new SEO columns
-      // (seoH1, noindex, inSitemap) that may not exist on the DB yet.
-      select: {
-        ...PRODUCT_SELECT_BASE,
-        images: { select: { id: true, url: true, altText: true, position: true, productId: true } },
-        variants: true,
-      },
-    })
-
-    // Audit log
-    await auditLog({
-      actorId: user.id,
-      action: 'product.create',
-      entityType: 'Product',
-      entityId: created.id,
-      after: { name: created.name, slug: created.slug, sku: created.sku, price: created.price, salePrice: created.salePrice },
-      description: `Created product "${created.name}" (SKU ${created.sku}, ₦${created.price.toLocaleString()})`,
-    })
-
+    await auditLog({ actorId: user.id, action: 'product.create', entityType: 'Product', entityId: newId, after: { name: data.name, slug: data.slug, sku: data.sku, price: data.price, salePrice: data.salePrice }, description: `Created product "${data.name}" (SKU ${data.sku}, ₦${Number(data.price).toLocaleString()})` })
     revalidatePath('/shop')
     revalidatePath('/admin/products')
-    return { ok: true, id: created.id }
+    return { ok: true, id: newId }
   } catch (e: any) {
-    // Unwrap Prisma errors to be useful to the admin
     let msg = e?.message ?? 'Could not create product'
-    if (e?.code === 'P2002') {
-      msg = `Unique constraint failed on ${(e?.meta?.target as string[])?.join(', ') ?? 'unknown field'}. This value already exists.`
-    }
+    if (e?.code === '23505') msg = `A product with this SKU or slug already exists. Use different values.`
     return { ok: false, error: msg }
   }
 }
 
 export async function adminUpdateProduct(id: string, input: Record<string, any>) {
-  // Auth + permission gate
   const user = await requireStaffWithPermission('product.update')
-
   const parsed = productSchema.safeParse(input)
   if (!parsed.success) {
     const issues = parsed.error.issues.map((i) => `${i.path.join('.') || 'root'}: ${i.message}`).join(' · ')
@@ -691,120 +803,51 @@ export async function adminUpdateProduct(id: string, input: Record<string, any>)
   }
   const data = parsed.data
   try {
-    // Fetch existing for audit diff — use explicit select to avoid fetching
-    // the new SEO columns (seoH1, noindex, inSitemap) that may not exist on
-    // the production DB yet (migration not applied).
-    const before = await (await getDb()).product.findUnique({
-      where: { id },
-      select: {
-        ...PRODUCT_SELECT_BASE,
-        images: { select: { id: true, url: true, altText: true, position: true, productId: true } },
-        variants: true,
-      },
-    })
-    if (!before) {
-      return { ok: false, error: 'Product not found' }
-    }
+    const before = await queryOne<any>(`SELECT id, name, slug, sku, price, "salePrice", featured, published, "outOfStock" FROM "Product" WHERE id = $1`, [id])
+    if (!before) return { ok: false, error: 'Product not found' }
 
-    // Pre-check for SKU uniqueness — make sure we're not colliding with another product
     if (data.sku !== before.sku) {
-      const skuCollision = await (await getDb()).product.findUnique({ where: { sku: data.sku }, select: { id: true, name: true } })
-      if (skuCollision && skuCollision.id !== id) {
-        return { ok: false, error: `A different product (${skuCollision.name}) already uses SKU "${data.sku}".` }
-      }
+      const c = await queryOne<any>(`SELECT id, name FROM "Product" WHERE sku = $1 AND id <> $2`, [data.sku, id])
+      if (c) return { ok: false, error: `A different product (${c.name}) already uses SKU "${data.sku}".` }
     }
     if (data.slug !== before.slug) {
-      const slugCollision = await (await getDb()).product.findUnique({ where: { slug: data.slug }, select: { id: true, name: true } })
-      if (slugCollision && slugCollision.id !== id) {
-        return { ok: false, error: `A different product (${slugCollision.name}) already uses slug "${data.slug}".` }
-      }
+      const c = await queryOne<any>(`SELECT id, name FROM "Product" WHERE slug = $1 AND id <> $2`, [data.slug, id])
+      if (c) return { ok: false, error: `A different product (${c.name}) already uses slug "${data.slug}".` }
     }
 
-    await db.$transaction(async (tx) => {
-      await tx.product.update({
-        where: { id },
-        data: {
-          name: data.name,
-          slug: data.slug,
-          description: data.description,
-          features: data.features,
-          material: data.material,
-          fit: data.fit,
-          care: data.care,
-          sku: data.sku,
-          price: data.price,
-          salePrice: data.salePrice,
-          costPrice: data.costPrice,
-          categoryId: data.categoryId,
-          brandId: data.brandId || null,
-          tags: data.tags,
-          featured: data.featured ?? false,
-          published: data.published ?? true,
-          outOfStock: data.outOfStock ?? false,
-          // Only update status if explicitly provided (e.g. Send-to-Trash flow)
-          ...(data.status ? { status: data.status } : {}),
-          weightKg: data.weightKg,
-          lengthCm: data.lengthCm,
-          widthCm: data.widthCm,
-          heightCm: data.heightCm,
-          freeShipping: data.freeShipping,
-          shippingClass: data.shippingClass,
-          seoTitle: data.seoTitle,
-          seoDescription: data.seoDescription,
-          seoKeywords: data.seoKeywords,
-        },
-      })
-      // Replace images
-      await tx.productImage.deleteMany({ where: { productId: id } })
-      await tx.productImage.createMany({
-        data: data.images.map((url, i) => ({ url, altText: data.name, position: i, productId: id })),
-      })
-      // Replace variants (simple approach — could be improved for diffing)
-      await tx.productVariant.deleteMany({ where: { productId: id } })
-      await tx.productVariant.createMany({
-        data: data.variants.map((v) => ({
-          productId: id,
-          size: v.size,
-          sku: v.sku ?? `${data.sku}-${v.size}`,
-          barcode: v.barcode,
-          price: v.price,
-          stock: v.stock,
-          lowStockThreshold: v.lowStockThreshold ?? 5,
-          imageUrl: v.imageUrl,
-          weightKg: v.weightKg,
-        })),
-      })
-    })
+    const statusClause = data.status ? ', status = $29' : ''
+    const params: any[] = [
+      data.name, data.slug, data.description, data.features ?? null, data.material ?? null, data.fit ?? null, data.care ?? null, data.sku,
+      Number(data.price)||0, data.salePrice!=null?Number(data.salePrice):null, data.costPrice!=null?Number(data.costPrice):null,
+      data.categoryId, data.brandId||null, data.tags??null, !!data.featured, data.published!==false, !!data.outOfStock,
+      data.weightKg!=null?Number(data.weightKg):null, data.lengthCm!=null?Number(data.lengthCm):null, data.widthCm!=null?Number(data.widthCm):null, data.heightCm!=null?Number(data.heightCm):null,
+      !!data.freeShipping, data.shippingClass??null, data.seoTitle??null, data.seoDescription??null, data.seoKeywords??null, id,
+    ]
+    if (data.status) params.push(data.status)
+    await query(`UPDATE "Product" SET name=$1, slug=$2, description=$3, features=$4, material=$5, fit=$6, care=$7, sku=$8, price=$9, "salePrice"=$10, "costPrice"=$11, "categoryId"=$12, "brandId"=$13, tags=$14, featured=$15, published=$16, "outOfStock"=$17, "weightKg"=$18, "lengthCm"=$19, "widthCm"=$20, "heightCm"=$21, "freeShipping"=$22, "shippingClass"=$23, "seoTitle"=$24, "seoDescription"=$25, "seoKeywords"=$26, "updatedAt"=NOW()${statusClause} WHERE id=$27${data.status ? '' : ''}`, params)
 
-    // Audit log
-    if (before) {
-      const changes = diffChangedFields(
-        { name: before.name, price: before.price, salePrice: before.salePrice, featured: before.featured, published: before.published, sku: before.sku, outOfStock: before.outOfStock },
-        { name: data.name, price: data.price, salePrice: data.salePrice, featured: data.featured, published: data.published, sku: data.sku, outOfStock: data.outOfStock },
-      )
-      const desc = Object.keys(changes).length > 0
-        ? `Updated product "${data.name}" — ${describeChanges(changes, { name: 'name', price: 'price', salePrice: 'salePrice', featured: 'featured', published: 'published', sku: 'SKU', outOfStock: 'outOfStock' })}`
-        : `Updated product "${data.name}" (images/variants refreshed)`
-      await auditLog({
-        actorId: user.id,
-        action: 'product.update',
-        entityType: 'Product',
-        entityId: id,
-        before: { name: before.name, sku: before.sku, price: before.price },
-        after: { name: data.name, sku: data.sku, price: data.price },
-        description: desc,
-      })
+    await query(`DELETE FROM "ProductImage" WHERE "productId" = $1`, [id])
+    const images: string[] = Array.isArray(data.images) ? data.images : []
+    for (let i = 0; i < images.length; i++) {
+      if (!images[i]) continue
+      await query(`INSERT INTO "ProductImage" (id, "productId", url, "altText", position, "createdAt") VALUES ($1,$2,$3,$4,$5,NOW())`, [crypto.randomUUID(), id, images[i], data.name, i])
+    }
+    await query(`DELETE FROM "ProductVariant" WHERE "productId" = $1`, [id])
+    const variants: any[] = Array.isArray(data.variants) ? data.variants : []
+    for (const v of variants) {
+      await query(`INSERT INTO "ProductVariant" (id, "productId", size, sku, barcode, price, stock, "lowStockThreshold", "imageUrl", "weightKg", "createdAt", "updatedAt") VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,NOW(),NOW())`, [crypto.randomUUID(), id, v.size??null, v.sku??`${data.sku}-${v.size??'OS'}`, v.barcode??null, v.price!=null?Number(v.price):null, Number(v.stock)||0, Number(v.lowStockThreshold)||5, v.imageUrl??null, v.weightKg!=null?Number(v.weightKg):null])
     }
 
+    const changes = diffChangedFields({ name: before.name, price: before.price, salePrice: before.salePrice, featured: before.featured, published: before.published, sku: before.sku, outOfStock: before.outOfStock }, { name: data.name, price: data.price, salePrice: data.salePrice, featured: data.featured, published: data.published, sku: data.sku, outOfStock: data.outOfStock })
+    const desc = Object.keys(changes).length > 0 ? `Updated product "${data.name}" — ${describeChanges(changes, { name: 'name', price: 'price', salePrice: 'salePrice', featured: 'featured', published: 'published', sku: 'SKU', outOfStock: 'outOfStock' })}` : `Updated product "${data.name}" (images/variants refreshed)`
+    await auditLog({ actorId: user.id, action: 'product.update', entityType: 'Product', entityId: id, before: { name: before.name, sku: before.sku, price: before.price }, after: { name: data.name, sku: data.sku, price: data.price }, description: desc })
     revalidatePath('/shop')
     revalidatePath('/admin/products')
     revalidatePath(`/product/${data.slug}`)
     return { ok: true }
   } catch (e: any) {
     let msg = e?.message ?? 'Could not update product'
-    if (e?.code === 'P2002') {
-      msg = `Unique constraint failed on ${(e?.meta?.target as string[])?.join(', ') ?? 'unknown field'}. This value already exists.`
-    }
+    if (e?.code === '23505') msg = `Unique constraint failed — a product with this SKU or slug already exists.`
     return { ok: false, error: msg }
   }
 }
@@ -812,20 +855,10 @@ export async function adminUpdateProduct(id: string, input: Record<string, any>)
 export async function adminDeleteProduct(id: string) {
   const user = await requireStaffWithPermission('product.delete')
   try {
-    const product = await (await getDb()).product.findUnique({ where: { id }, select: { name: true, sku: true, slug: true } })
+    const product = await queryOne<any>(`SELECT name, sku, slug FROM "Product" WHERE id = $1`, [id])
     if (!product) return { ok: false, error: 'Product not found' }
-
-    await (await getDb()).product.delete({ where: { id } })
-
-    await auditLog({
-      actorId: user.id,
-      action: 'product.delete',
-      entityType: 'Product',
-      entityId: id,
-      before: product,
-      description: `Deleted product "${product.name}" (SKU ${product.sku})`,
-    })
-
+    await query(`DELETE FROM "Product" WHERE id = $1`, [id])
+    await auditLog({ actorId: user.id, action: 'product.delete', entityType: 'Product', entityId: id, before: product, description: `Deleted product "${product.name}" (SKU ${product.sku})` })
     revalidatePath('/shop')
     revalidatePath('/admin/products')
     return { ok: true }
@@ -839,45 +872,33 @@ export async function adminDeleteProduct(id: string) {
 // ============================================================
 
 export async function adminUpdateOrderStatus(orderId: string, status: any, note?: string, trackingNumber?: string, trackingUrl?: string) {
-  // Permission: cancel/refund have stricter requirements than status update
-  const permCode = status === 'CANCELLED' || status === 'REFUNDED' || status === 'PARTIALLY_REFUNDED'
-    ? 'order.refund'
-    : 'order.update_status'
+  const permCode = status === 'CANCELLED' || status === 'REFUNDED' || status === 'PARTIALLY_REFUNDED' ? 'order.refund' : 'order.update_status'
   const user = await requireStaffWithPermission(permCode)
 
   try {
-    const before = await (await getDb()).order.findUnique({
-      where: { id: orderId },
-      select: { orderNumber: true, status: true, trackingNumber: true, customerName: true },
-    })
+    const before = await queryOne<any>(`SELECT "orderNumber", status, "trackingNumber", "customerName" FROM "Order" WHERE id = $1`, [orderId])
     if (!before) return { ok: false, error: 'Order not found' }
 
-    await db.$transaction(async (tx) => {
-      await tx.order.update({
-        where: { id: orderId },
-        data: {
-          status,
-          ...(trackingNumber !== undefined ? { trackingNumber } : {}),
-          ...(trackingUrl !== undefined ? { trackingUrl } : {}),
-          // Set timestamps for shipped/delivered/cancelled
-          ...(status === 'SHIPPED' ? { shippedAt: new Date() } : {}),
-          ...(status === 'DELIVERED' ? { deliveredAt: new Date() } : {}),
-          ...(status === 'CANCELLED' ? { cancelledAt: new Date() } : {}),
-          statusHistory: { create: { status, note } },
-        },
-      })
-    })
+    // Update the order
+    const setParts = ['status = $2', '"updatedAt" = NOW()']
+    const params: any[] = [orderId, status]
+    let idx = 3
+    if (trackingNumber !== undefined) { setParts.push(`"trackingNumber" = $${idx}`); params.push(trackingNumber); idx++ }
+    if (trackingUrl !== undefined) { setParts.push(`"trackingUrl" = $${idx}`); params.push(trackingUrl); idx++ }
+    if (status === 'SHIPPED') { setParts.push(`"shippedAt" = NOW()`) }
+    if (status === 'DELIVERED') { setParts.push(`"deliveredAt" = NOW()`) }
+    if (status === 'CANCELLED') { setParts.push(`"cancelledAt" = NOW()`) }
+    await query(`UPDATE "Order" SET ${setParts.join(', ')} WHERE id = $1`, params)
+
+    // Insert status history
+    await query(`INSERT INTO "OrderStatusHistory" (id, "orderId", status, note, "createdAt") VALUES ($1, $2, $3, $4, NOW())`, [crypto.randomUUID(), orderId, status, note ?? null])
 
     await auditLog({
-      actorId: user.id,
-      action: 'order.update_status',
-      entityType: 'Order',
-      entityId: orderId,
+      actorId: user.id, action: 'order.update_status', entityType: 'Order', entityId: orderId,
       before: { status: before.status, trackingNumber: before.trackingNumber },
       after: { status, trackingNumber, note },
       description: `Updated order ${before.orderNumber} status: ${before.status} → ${status}${note ? ` (${note})` : ''}`,
     })
-
     revalidatePath('/admin/orders')
     revalidatePath(`/admin/orders/${orderId}`)
     return { ok: true }
@@ -893,21 +914,23 @@ export async function adminUpdateOrderStatus(orderId: string, status: any, note?
 export async function adminUpdateSettings(input: Record<string, any>) {
   const user = await requireStaffWithPermission('settings.manage')
   try {
-    const before = await (await getDb()).adminSettings.findUnique({ where: { id: 'singleton' } })
-    await (await getDb()).adminSettings.upsert({
-      where: { id: 'singleton' },
-      update: input,
-      create: { id: 'singleton', ...input },
-    })
-    await auditLog({
-      actorId: user.id,
-      action: 'settings.update',
-      entityType: 'AdminSettings',
-      entityId: 'singleton',
-      before,
-      after: input,
-      description: 'Updated store settings',
-    })
+    const before = await queryOne<any>(`SELECT * FROM "AdminSettings" WHERE id = 'singleton'`)
+    // Build SET clause from input keys
+    const keys = Object.keys(input)
+    if (keys.length > 0) {
+      const setParts = keys.map((k, i) => `"${k}" = $${i + 1}`)
+      const params = keys.map((k) => input[k])
+      if (before) {
+        params.push('singleton')
+        await query(`UPDATE "AdminSettings" SET ${setParts.join(', ')}, "updatedAt" = NOW() WHERE id = $${keys.length + 1}`, params)
+      } else {
+        // Insert — add id = 'singleton'
+        const cols = ['id', ...keys, '"createdAt"', '"updatedAt"'].join(', ')
+        const placeholders = [`'singleton'`, ...keys.map((_, i) => `$${i + 1}`), 'NOW()', 'NOW()'].join(', ')
+        await query(`INSERT INTO "AdminSettings" (${cols}) VALUES (${placeholders})`, params)
+      }
+    }
+    await auditLog({ actorId: user.id, action: 'settings.update', entityType: 'AdminSettings', entityId: 'singleton', before, after: input, description: 'Updated store settings' })
     revalidatePath('/admin/settings')
     return { ok: true }
   } catch (e: any) {
@@ -918,21 +941,21 @@ export async function adminUpdateSettings(input: Record<string, any>) {
 export async function adminUpdateHomepageContent(input: Record<string, any>) {
   const user = await requireStaffWithPermission('cms.manage')
   try {
-    const before = await (await getDb()).homepageContent.findUnique({ where: { id: 'singleton' } })
-    await (await getDb()).homepageContent.upsert({
-      where: { id: 'singleton' },
-      update: input,
-      create: { id: 'singleton', ...input },
-    })
-    await auditLog({
-      actorId: user.id,
-      action: 'cms.update',
-      entityType: 'HomepageContent',
-      entityId: 'singleton',
-      before,
-      after: input,
-      description: 'Updated homepage content',
-    })
+    const before = await queryOne<any>(`SELECT * FROM "HomepageContent" WHERE id = 'singleton'`)
+    const keys = Object.keys(input)
+    if (keys.length > 0) {
+      const setParts = keys.map((k, i) => `"${k}" = $${i + 1}`)
+      const params = keys.map((k) => input[k])
+      if (before) {
+        params.push('singleton')
+        await query(`UPDATE "HomepageContent" SET ${setParts.join(', ')}, "updatedAt" = NOW() WHERE id = $${keys.length + 1}`, params)
+      } else {
+        const cols = ['id', ...keys, '"createdAt"', '"updatedAt"'].join(', ')
+        const placeholders = [`'singleton'`, ...keys.map((_, i) => `$${i + 1}`), 'NOW()', 'NOW()'].join(', ')
+        await query(`INSERT INTO "HomepageContent" (${cols}) VALUES (${placeholders})`, params)
+      }
+    }
+    await auditLog({ actorId: user.id, action: 'cms.update', entityType: 'HomepageContent', entityId: 'singleton', before, after: input, description: 'Updated homepage content' })
     revalidatePath('/')
     return { ok: true }
   } catch (e: any) {
@@ -945,20 +968,15 @@ export async function adminUpdateHomepageContent(input: Record<string, any>) {
 // ============================================================
 async function createStoreNotification(input: { type: 'NEW_CUSTOMER' | 'SYSTEM'; title: string; body?: string; link?: string }) {
   try {
-    const staff = await (await getDb()).user.findMany({
-      where: { role: { not: 'CUSTOMER' }, active: true },
-      select: { id: true },
-    })
+    const staff = await query<any>(`SELECT id FROM "User" WHERE role <> 'CUSTOMER' AND active = true`)
     if (!staff.length) return
-    await (await getDb()).notification.createMany({
-      data: staff.map((s) => ({
-        recipientId: s.id,
-        type: input.type,
-        title: input.title,
-        body: input.body,
-        link: input.link,
-      })),
-    })
+    for (const s of staff) {
+      await query(
+        `INSERT INTO "Notification" (id, "recipientId", type, title, body, link, read, "createdAt")
+         VALUES ($1, $2, $3, $4, $5, $6, false, NOW())`,
+        [crypto.randomUUID(), s.id, input.type, input.title, input.body ?? null, input.link ?? null],
+      )
+    }
   } catch (e) {
     console.error('[createStoreNotification] failed:', e)
   }
@@ -1141,15 +1159,20 @@ export async function saveAddress(formData: FormData) {
   const id = formData.get('id') as string | null
   try {
     if (data.isDefault) {
-      await (await getDb()).address.updateMany({
-        where: { userId: session.user.id },
-        data: { isDefault: false },
-      })
+      // Unset all other defaults for this user
+      await query(`UPDATE "Address" SET "isDefault" = false WHERE "userId" = $1`, [session.user.id])
     }
     if (id) {
-      await (await getDb()).address.update({ where: { id }, data })
+      await query(
+        `UPDATE "Address" SET "fullName" = $1, phone = $2, state = $3, city = $4, address = $5, landmark = $6, "isDefault" = $7, "updatedAt" = NOW() WHERE id = $8 AND "userId" = $9`,
+        [data.fullName, data.phone, data.state, data.city, data.address, data.landmark ?? null, !!data.isDefault, id, session.user.id],
+      )
     } else {
-      await (await getDb()).address.create({ data: { ...data, userId: session.user.id } })
+      await query(
+        `INSERT INTO "Address" (id, "userId", "fullName", phone, state, city, address, landmark, "isDefault", "createdAt", "updatedAt")
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NOW(), NOW())`,
+        [crypto.randomUUID(), session.user.id, data.fullName, data.phone, data.state, data.city, data.address, data.landmark ?? null, !!data.isDefault],
+      )
     }
     revalidatePath('/account/addresses')
     return { ok: true }
@@ -1161,7 +1184,7 @@ export async function saveAddress(formData: FormData) {
 export async function deleteAddress(id: string) {
   const session = await getSession()
   if (!session?.user?.id) return { ok: false, error: 'Not authenticated' }
-  await (await getDb()).address.deleteMany({ where: { id, userId: session.user.id } })
+  await query(`DELETE FROM "Address" WHERE id = $1 AND "userId" = $2`, [id, session.user.id])
   revalidatePath('/account/addresses')
   return { ok: true }
 }
@@ -1269,59 +1292,57 @@ export async function submitServiceEnquiry(formData: FormData) {
 
   // Generate enquiry number: SVC-YYYY-NNNN
   const year = new Date().getFullYear()
-  const count = await (await getDb()).serviceEnquiry.count()
-  const enquiryNumber = `SVC-${year}-${String(count + 1).padStart(4, '0')}`
+  const countRow = await queryOne<any>(`SELECT COUNT(*)::int as c FROM "ServiceEnquiry"`)
+  const enquiryNumber = `SVC-${year}-${String(num(countRow?.c) + 1).padStart(4, '0')}`
 
   try {
-    const created = await (await getDb()).serviceEnquiry.create({
-      data: {
-        enquiryNumber,
-        userId,
-        customerName: d.name,
-        email: d.email.toLowerCase(),
-        phone: d.phone,
-        whatsappNumber: d.whatsappNumber || null,
-        serviceSlug: d.serviceSlug,
-        serviceName: d.serviceName,
-        occasion: d.occasion || null,
-        preferredDate: d.preferredDate ? new Date(d.preferredDate) : null,
-        preferredTime: d.preferredTime || null,
-        location: d.location || null,
-        budget: d.budget || null,
-        clothingSize: d.clothingSize || null,
-        message: d.message,
-      },
-    })
+    const enquiryId = crypto.randomUUID()
+    await query(
+      `INSERT INTO "ServiceEnquiry" (
+        id, "enquiryNumber", "userId", "customerName", email, phone, "whatsappNumber",
+        "serviceSlug", "serviceName", occasion, "preferredDate", "preferredTime",
+        location, budget, "clothingSize", message, status, "createdAt", "updatedAt"
+      ) VALUES (
+        $1, $2, $3, $4, $5, $6, $7,
+        $8, $9, $10, $11, $12,
+        $13, $14, $15, $16, 'NEW', NOW(), NOW()
+      )`,
+      [
+        enquiryId, enquiryNumber, userId, d.name, d.email.toLowerCase(), d.phone, d.whatsappNumber || null,
+        d.serviceSlug, d.serviceName, d.occasion || null,
+        d.preferredDate ? new Date(d.preferredDate) : null, d.preferredTime || null,
+        d.location || null, d.budget || null, d.clothingSize || null, d.message,
+      ],
+    )
     await createStoreNotification({
       type: 'SYSTEM',
-      title: `New service enquiry ${created.enquiryNumber}`,
-      body: `${created.customerName} requested ${created.serviceName}.`,
-      link: `/admin/services/enquiries/${created.id}`,
+      title: `New service enquiry ${enquiryNumber}`,
+      body: `${d.name} requested ${d.serviceName}.`,
+      link: `/admin/services/enquiries/${enquiryId}`,
     })
 
     // ── Email alert to the store owner ──
-    // Best-effort — never blocks the enquiry submission.
     try {
-      const settings = await (await getDb()).adminSettings.findUnique({ where: { id: 'singleton' } })
+      const settings = await queryOne<any>(`SELECT * FROM "AdminSettings" WHERE id = 'singleton'`)
       await notifyAdminServiceEnquiry({
-        enquiryNumber: created.enquiryNumber,
-        customerName: created.customerName,
-        email: created.email,
-        phone: created.phone,
-        serviceSlug: created.serviceSlug,
-        serviceName: created.serviceName,
-        message: created.message,
-        occasion: created.occasion,
-        preferredDate: created.preferredDate?.toISOString() ?? null,
-        location: created.location,
-        budget: created.budget,
+        enquiryNumber,
+        customerName: d.name,
+        email: d.email.toLowerCase(),
+        phone: d.phone,
+        serviceSlug: d.serviceSlug,
+        serviceName: d.serviceName,
+        message: d.message,
+        occasion: d.occasion || null,
+        preferredDate: d.preferredDate ? new Date(d.preferredDate).toISOString() : null,
+        location: d.location || null,
+        budget: d.budget || null,
       }, settings?.supportEmail)
     } catch (e: any) {
       console.error('[email] service enquiry notification error:', e?.message)
     }
 
     revalidatePath('/admin/services/enquiries')
-    return { ok: true, enquiryNumber: created.enquiryNumber }
+    return { ok: true, enquiryNumber }
   } catch (e: any) {
     return { ok: false, error: e?.message ?? 'Could not submit enquiry. Please try again.' }
   }
