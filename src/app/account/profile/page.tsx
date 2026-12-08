@@ -1,4 +1,4 @@
-import { getDb } from '@/lib/db-lazy'
+import { queryOne } from '@/lib/db-pg'
 import type { Metadata } from 'next'
 import { Navbar } from '@/components/layout/navbar'
 import { Footer } from '@/components/layout/footer'
@@ -15,15 +15,19 @@ export const metadata: Metadata = {
 export default async function ProfilePage() {
   const user = await requireUser()
 
-  const dbUser = await (await getDb()).user.findUnique({
-    where: { id: user.id },
-    select: {
-      name: true,
-      email: true,
-      phone: true,
-      whatsappNumber: true,
-    },
-  })
+  // Raw pg: replaces Prisma's
+  //   `user.findUnique({ where: { id }, select: { name, email, phone, whatsappNumber } })`.
+  const dbUser = await queryOne<{
+    name: string | null
+    email: string
+    phone: string | null
+    whatsappNumber: string | null
+  }>(
+    `SELECT name, email, phone, "whatsappNumber"
+       FROM "User"
+      WHERE id = $1`,
+    [user.id],
+  )
 
   return (
     <>

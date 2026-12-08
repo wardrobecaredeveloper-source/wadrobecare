@@ -1,4 +1,4 @@
-import { getDb } from '@/lib/db-lazy'
+import { query } from '@/lib/db-pg'
 import type { MetadataRoute } from 'next'
 import { SERVICES } from '@/lib/services-data'
 import { STATIC_PAGES } from '@/lib/seo'
@@ -34,9 +34,11 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   // ── SeoOverride table — may not exist if migration hasn't been applied ──
   let overrideMap = new Map<string, { noindex: boolean; inSitemap: boolean; contentType: string }>()
   try {
-    const overrides = await (await getDb()).seoOverride.findMany({
-      select: { route: true, noindex: true, inSitemap: true, contentType: true },
-    })
+    // Raw pg: replaces Prisma's
+    //   `seoOverride.findMany({ select: { route, noindex, inSitemap, contentType } })`.
+    const overrides = await query<any>(
+      'SELECT route, noindex, "inSitemap", "contentType" FROM "SeoOverride"',
+    )
     overrideMap = new Map(overrides.map((o) => [o.route, o]))
   } catch (e: any) {
     // SeoOverride table doesn't exist yet — treat as empty
@@ -46,16 +48,19 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   // ── Products ──
   let productPages: MetadataRoute.Sitemap = []
   try {
-    // Try with the new SEO columns
-    const products = await (await getDb()).product.findMany({
-      where: {
-        published: true,
-        status: 'ACTIVE',
-        inSitemap: true,
-        noindex: false,
-      },
-      select: { slug: true, updatedAt: true },
-    })
+    // Try with the new SEO columns.
+    // Raw pg: replaces Prisma's
+    //   `product.findMany({ where: { published, status: 'ACTIVE', inSitemap, noindex: false }, select: { slug, updatedAt } })`.
+    // Postgres throws if "inSitemap"/"noindex" columns don't exist (migration
+    // not yet applied) — we catch and fall back below.
+    const products = await query<any>(
+      `SELECT slug, "updatedAt"
+         FROM "Product"
+        WHERE published = true
+          AND status = 'ACTIVE'
+          AND "inSitemap" = true
+          AND noindex = false`,
+    )
     productPages = products.map((p) => ({
       url: `${baseUrl}/product/${p.slug}`,
       lastModified: p.updatedAt,
@@ -65,10 +70,14 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   } catch (e: any) {
     // Migration not applied yet — fall back to the pre-SEO-Manager query
     console.warn('[sitemap] falling back to pre-SEO-Manager product query:', e?.message?.slice(0, 100))
-    const products = await (await getDb()).product.findMany({
-      where: { published: true, status: 'ACTIVE' },
-      select: { slug: true, updatedAt: true },
-    })
+    // Raw pg: replaces Prisma's
+    //   `product.findMany({ where: { published, status: 'ACTIVE' }, select: { slug, updatedAt } })`.
+    const products = await query<any>(
+      `SELECT slug, "updatedAt"
+         FROM "Product"
+        WHERE published = true
+          AND status = 'ACTIVE'`,
+    )
     productPages = products.map((p) => ({
       url: `${baseUrl}/product/${p.slug}`,
       lastModified: p.updatedAt,
@@ -80,14 +89,15 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   // ── Categories ──
   let categoryPages: MetadataRoute.Sitemap = []
   try {
-    const categories = await (await getDb()).category.findMany({
-      where: {
-        active: true,
-        inSitemap: true,
-        noindex: false,
-      },
-      select: { slug: true, updatedAt: true, parentId: true },
-    })
+    // Raw pg: replaces Prisma's
+    //   `category.findMany({ where: { active, inSitemap, noindex: false }, select: { slug, updatedAt, parentId } })`.
+    const categories = await query<any>(
+      `SELECT slug, "updatedAt", "parentId"
+         FROM "Category"
+        WHERE active = true
+          AND "inSitemap" = true
+          AND noindex = false`,
+    )
     categoryPages = categories.map((c) => ({
       url: `${baseUrl}/shop?category=${c.slug}`,
       lastModified: c.updatedAt,
@@ -96,10 +106,13 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     }))
   } catch (e: any) {
     console.warn('[sitemap] falling back to pre-SEO-Manager category query:', e?.message?.slice(0, 100))
-    const categories = await (await getDb()).category.findMany({
-      where: { active: true },
-      select: { slug: true, updatedAt: true, parentId: true },
-    })
+    // Raw pg: replaces Prisma's
+    //   `category.findMany({ where: { active }, select: { slug, updatedAt, parentId } })`.
+    const categories = await query<any>(
+      `SELECT slug, "updatedAt", "parentId"
+         FROM "Category"
+        WHERE active = true`,
+    )
     categoryPages = categories.map((c) => ({
       url: `${baseUrl}/shop?category=${c.slug}`,
       lastModified: c.updatedAt,

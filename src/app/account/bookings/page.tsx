@@ -1,4 +1,4 @@
-import { getDb } from '@/lib/db-lazy'
+import { query, num } from '@/lib/db-pg'
 import type { Metadata } from 'next'
 import Link from 'next/link'
 import { Navbar } from '@/components/layout/navbar'
@@ -40,13 +40,17 @@ const STATUS_TONE: Record<string, string> = {
 export default async function BookingsPage() {
   const user = await requireUser()
 
-  const bookings = await (await getDb()).consultationBooking.findMany({
-    where: {
-      userId: user.id,
-      status: { not: 'HELD' },
-    },
-    orderBy: { createdAt: 'desc' },
-  })
+  // Raw pg: replaces Prisma's
+  //   `consultationBooking.findMany({ where: { userId, status: { not: 'HELD' } }, orderBy: { createdAt: 'desc' } })`.
+  // `amountPaid` (Int) is coerced with `num()` because the render path
+  // calls `.toLocaleString()` on it.
+  const bookings = (await query<any>(
+    `SELECT * FROM "ConsultationBooking"
+       WHERE "userId" = $1
+         AND status <> 'HELD'
+       ORDER BY "createdAt" DESC`,
+    [user.id],
+  )).map((b) => ({ ...b, amountPaid: num(b.amountPaid) }))
 
   return (
     <>

@@ -1,4 +1,4 @@
-import { getDb } from '@/lib/db-lazy'
+import { query, queryOne, num } from '@/lib/db-pg'
 import type { Metadata } from 'next'
 import Link from 'next/link'
 import { Navbar } from '@/components/layout/navbar'
@@ -27,26 +27,40 @@ export const metadata: Metadata = {
 export default async function AccountOverviewPage() {
   const user = await requireUser()
 
-  const [orders, addresses, orderCount, lifetimeSpend] = await Promise.all([
-    (await getDb()).order.findMany({
-      where: { userId: user.id },
-      orderBy: { createdAt: 'desc' },
-      take: 3,
-      include: { items: { take: 1 } },
-    }),
-    (await getDb()).address.findMany({
-      where: { userId: user.id },
-      orderBy: [{ isDefault: 'desc' }, { createdAt: 'desc' }],
-    }),
-    (await getDb()).order.count({ where: { userId: user.id } }),
-    (await getDb()).order.aggregate({
-      where: {
-        userId: user.id,
-        status: { notIn: ['CANCELLED', 'REFUNDED'] },
-      },
-      _sum: { total: true },
-    }),
+  // Fetch orders (last 3 with first item), addresses, order count, and lifetime spend
+  const [orders, addresses, orderCountRow, lifetimeRow] = await Promise.all([
+    query<any>(`
+      SELECT o.id, o."orderNumber", o.status, o.total, o."createdAt",
+        (SELECT json_agg(json_build_object('productName', oi."productName"))
+         FROM "OrderItem" oi WHERE oi."orderId" = o.id LIMIT 1) AS items,
+        (SELECT COUNT(*)::int FROM "OrderItem" oi WHERE oi."orderId" = o.id) AS "itemCount"
+      FROM "Order" o WHERE o."userId" = $1
+      ORDER BY o."createdAt" DESC LIMIT 3
+    `, [user.id]),
+    query<any>(`
+      SELECT * FROM "Address" WHERE "userId" = $1
+      ORDER BY "isDefault" DESC, "createdAt" DESC
+    `, [user.id]),
+    queryOne<any>(`SELECT COUNT(*)::int as c FROM "Order" WHERE "userId" = $1`, [user.id]),
+    queryOne<any>(`
+      SELECT COALESCE(SUM(total), 0) as total FROM "Order"
+      WHERE "userId" = $1 AND status NOT IN ('CANCELLED', 'REFUNDED')
+    `, [user.id]),
   ])
+
+  const orderCount = num(orderCountRow?.c)
+  const lifetimeSpend = num(lifetimeRow?.total)
+
+  // Flatten orders for rendering
+  const recentOrders = orders.map((o: any) => ({
+    id: o.id,
+    orderNumber: o.orderNumber,
+    status: o.status,
+    total: num(o.total),
+    createdAt: o.createdAt,
+    items: Array.isArray(o.items) ? o.items : [],
+    itemCount: num(o.itemCount),
+  }))
 
   const firstName = (user.name ?? '').split(' ')[0] || 'there'
 
@@ -84,7 +98,7 @@ export default async function AccountOverviewPage() {
             />
             <StatCard
               label="Lifetime Spend"
-              value={formatNGN(lifetimeSpend._sum.total ?? 0)}
+              value={formatNGN(lifetimeSpend)}
               icon={ShoppingBag}
             />
           </section>
@@ -96,7 +110,7 @@ export default async function AccountOverviewPage() {
                 <p className="label-uppercase text-muted-foreground mb-1">Recent</p>
                 <h2 className="font-display text-2xl md:text-3xl">Your Orders</h2>
               </div>
-              {orders.length > 0 && (
+              {recentOrders.length > 0 && (
                 <Link
                   href="/account/orders"
                   className="text-xs text-muted-foreground hover:text-foreground link-underline"
@@ -106,7 +120,7 @@ export default async function AccountOverviewPage() {
               )}
             </div>
 
-            {orders.length === 0 ? (
+            {recentOrders.length === 0 ? (
               <div className="border border-border rounded-lg p-8 md:p-12 text-center bg-card">
                 <Package className="size-8 mx-auto text-muted-foreground mb-3" strokeWidth={1.5} />
                 <h3 className="font-display text-xl mb-2">No orders yet</h3>
@@ -122,9 +136,9 @@ export default async function AccountOverviewPage() {
               </div>
             ) : (
               <div className="space-y-3">
-                {orders.map((order) => {
+                {recentOrders.map((order: any) => {
                   const firstItem = order.items[0]
-                  const itemCount = order.items.length
+                  const itemCount = order.itemCount
                   return (
                     <Link
                       key={order.id}

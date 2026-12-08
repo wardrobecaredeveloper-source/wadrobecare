@@ -1,4 +1,4 @@
-import { getDb } from '@/lib/db-lazy'
+import { query, num } from '@/lib/db-pg'
 import type { Metadata } from 'next'
 import Link from 'next/link'
 import { Navbar } from '@/components/layout/navbar'
@@ -19,11 +19,26 @@ export const metadata: Metadata = {
 export default async function OrdersPage() {
   const user = await requireUser()
 
-  const orders = await (await getDb()).order.findMany({
-    where: { userId: user.id },
-    orderBy: { createdAt: 'desc' },
-    include: { items: true },
-  })
+  // Raw pg: select orders + nested items via json_agg (replaces Prisma's
+  // `order.findMany({ include: { items: true } })`). pg returns numeric
+  // columns (Float/Int) as JS numbers, but `num()` is applied defensively
+  // for the fields used in arithmetic / formatting.
+  const orders = (await query<any>(
+    `SELECT o.*, COALESCE(
+       (SELECT json_agg(row_to_json(oi))
+          FROM "OrderItem" oi
+         WHERE oi."orderId" = o.id),
+       '[]'::json
+     ) AS items
+       FROM "Order" o
+      WHERE o."userId" = $1
+      ORDER BY o."createdAt" DESC`,
+    [user.id],
+  )).map((o) => ({
+    ...o,
+    total: num(o.total),
+    items: (o.items ?? []).map((i: any) => ({ ...i, quantity: num(i.quantity) })),
+  }))
 
   return (
     <>

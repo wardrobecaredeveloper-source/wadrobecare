@@ -1,4 +1,4 @@
-import { getDb } from '@/lib/db-lazy'
+import { queryOne } from '@/lib/db-pg'
 import type { Metadata } from 'next'
 import Link from 'next/link'
 import { notFound, redirect } from 'next/navigation'
@@ -49,10 +49,12 @@ export default async function BookingDetailPage({ params }: { params: Params }) 
   if (!booking) notFound()
 
   // Visibility: the logged-in user must own this booking.
-  const raw = await (await getDb()).consultationBooking.findUnique({
-    where: { bookingNumber },
-    select: { userId: true },
-  })
+  // Raw pg: replaces Prisma's
+  //   `consultationBooking.findUnique({ where: { bookingNumber }, select: { userId: true } })`.
+  const raw = await queryOne<{ userId: string }>(
+    'SELECT "userId" FROM "ConsultationBooking" WHERE "bookingNumber" = $1',
+    [bookingNumber],
+  )
   if (!raw || raw.userId !== user.id) {
     redirect('/account/bookings')
   }

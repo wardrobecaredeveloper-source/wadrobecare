@@ -1,4 +1,4 @@
-import { getDb } from '@/lib/db-lazy'
+import { queryOne, num } from '@/lib/db-pg'
 import type { Metadata } from 'next'
 import { Navbar } from '@/components/layout/navbar'
 import { Footer } from '@/components/layout/footer'
@@ -18,9 +18,14 @@ export const metadata: Metadata = {
 export default async function ProfilesPage() {
   const user = await requireUser()
 
-  const [addressesCount] = await Promise.all([
-    (await getDb()).address.count({ where: { userId: user.id } }),
-  ])
+  // Raw pg: replaces Prisma's `address.count({ where: { userId } })`.
+  // COUNT(*) returns bigint in Postgres, which pg returns as a string —
+  // `num()` parses it into a JS number.
+  const countRow = await queryOne<{ count: string }>(
+    'SELECT COUNT(*) AS count FROM "Address" WHERE "userId" = $1',
+    [user.id],
+  )
+  const addressesCount = num(countRow?.count ?? 0)
   const hasContact = Boolean((user as any).phone || (user as any).whatsappNumber)
   const userName = user.name?.trim() || 'You'
 

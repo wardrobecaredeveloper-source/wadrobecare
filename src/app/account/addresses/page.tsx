@@ -1,4 +1,4 @@
-import { getDb } from '@/lib/db-lazy'
+import { query } from '@/lib/db-pg'
 import type { Metadata } from 'next'
 import { Navbar } from '@/components/layout/navbar'
 import { Footer } from '@/components/layout/footer'
@@ -15,10 +15,14 @@ export const metadata: Metadata = {
 export default async function AddressesPage() {
   const user = await requireUser()
 
-  const addresses = await (await getDb()).address.findMany({
-    where: { userId: user.id },
-    orderBy: [{ isDefault: 'desc' }, { createdAt: 'desc' }],
-  })
+  // Raw pg: replaces Prisma's
+  //   `address.findMany({ where: { userId }, orderBy: [{ isDefault: 'desc' }, { createdAt: 'desc' }] })`.
+  const addresses = await query<any>(
+    `SELECT * FROM "Address"
+       WHERE "userId" = $1
+       ORDER BY "isDefault" DESC, "createdAt" DESC`,
+    [user.id],
+  )
 
   // Pass plain serializable objects
   const serializable = addresses.map((a) => ({
