@@ -815,7 +815,7 @@ export async function adminUpdateProduct(id: string, input: Record<string, any>)
       if (c) return { ok: false, error: `A different product (${c.name}) already uses slug "${data.slug}".` }
     }
 
-    const statusClause = data.status ? ', status = $29' : ''
+    const statusClause = data.status ? ', status = $28' : ''
     const params: any[] = [
       data.name, data.slug, data.description, data.features ?? null, data.material ?? null, data.fit ?? null, data.care ?? null, data.sku,
       Number(data.price)||0, data.salePrice!=null?Number(data.salePrice):null, data.costPrice!=null?Number(data.costPrice):null,
