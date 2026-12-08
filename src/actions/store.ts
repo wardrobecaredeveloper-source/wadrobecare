@@ -777,7 +777,7 @@ export async function adminCreateProduct(input: Record<string, any>) {
     const images: string[] = Array.isArray(data.images) ? data.images : []
     for (let i = 0; i < images.length; i++) {
       if (!images[i]) continue
-      await query(`INSERT INTO "ProductImage" (id, "productId", url, "altText", position, "createdAt") VALUES ($1,$2,$3,$4,$5,NOW())`, [crypto.randomUUID(), newId, images[i], data.name, i])
+      await query(`INSERT INTO "ProductImage" (id, "productId", url, "altText", position) VALUES ($1,$2,$3,$4,$5)`, [crypto.randomUUID(), newId, images[i], data.name, i])
     }
     const variants: any[] = Array.isArray(data.variants) ? data.variants : []
     for (const v of variants) {
@@ -830,7 +830,7 @@ export async function adminUpdateProduct(id: string, input: Record<string, any>)
     const images: string[] = Array.isArray(data.images) ? data.images : []
     for (let i = 0; i < images.length; i++) {
       if (!images[i]) continue
-      await query(`INSERT INTO "ProductImage" (id, "productId", url, "altText", position, "createdAt") VALUES ($1,$2,$3,$4,$5,NOW())`, [crypto.randomUUID(), id, images[i], data.name, i])
+      await query(`INSERT INTO "ProductImage" (id, "productId", url, "altText", position) VALUES ($1,$2,$3,$4,$5)`, [crypto.randomUUID(), id, images[i], data.name, i])
     }
     await query(`DELETE FROM "ProductVariant" WHERE "productId" = $1`, [id])
     const variants: any[] = Array.isArray(data.variants) ? data.variants : []
