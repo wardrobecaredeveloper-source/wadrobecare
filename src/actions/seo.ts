@@ -1,5 +1,5 @@
 'use server'
-import { getDb } from '@/lib/db-lazy'
+import { query, queryOne, num } from '@/lib/db-pg'
 
 /**
  * SEO Manager — server actions.
@@ -19,9 +19,6 @@ import { revalidatePath } from 'next/cache'
 import { requireStaff, requireSuperAdmin, roleHasPermission } from '@/lib/permissions'
 import { getCurrentStaffUser } from '@/lib/session'
 import { redirect } from 'next/navigation'
-// Resilient Prisma select constants — list only pre-existing columns so
-// queries work whether or not the SEO Manager migration has been applied.
-import { PRODUCT_SELECT_BASE, CATEGORY_SELECT_BASE } from '@/lib/queries'
 import {
   fillTemplate,
   getTemplate,
@@ -41,19 +38,55 @@ async function logChange(input: {
   userId: string
 }) {
   try {
-    await (await getDb()).seoAuditLog.create({
-      data: {
-        entityType: input.entityType,
-        entityId: input.entityId,
-        fieldName: input.fieldName,
-        oldValue: input.oldValue?.toString().slice(0, 2000) ?? null,
-        newValue: input.newValue?.toString().slice(0, 2000) ?? null,
-        changedById: input.userId,
-      },
-    })
+    await query(
+      `INSERT INTO "SeoAuditLog" (id, "entityType", "entityId", "fieldName", "oldValue", "newValue", "changedById", "createdAt")
+       VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())`,
+      [
+        crypto.randomUUID(),
+        input.entityType,
+        input.entityId,
+        input.fieldName,
+        input.oldValue?.toString().slice(0, 2000) ?? null,
+        input.newValue?.toString().slice(0, 2000) ?? null,
+        input.userId,
+      ],
+    )
   } catch (e: any) {
     // Audit logging must never break the save.
     console.error('[seo] could not write audit log:', e?.message)
+  }
+}
+
+// ============================================================
+// HELPERS — build parameterised UPDATE statements from partial data
+// ============================================================
+
+/**
+ * Build a parameterised UPDATE statement from a partial `data` object.
+ * Returns null when `data` is empty so callers can skip the round-trip.
+ *
+ * Column names are quoted (`"colName"`) so camelCase identifiers
+ * (e.g. `seoTitle`, `inSitemap`) survive Postgres' case-folding.
+ *
+ *   const u = buildUpdate('Category', 'id', input.id, { seoTitle: 'x', noindex: true }, '"updatedAt" = NOW()')
+ *   if (u) await query(u.sql, u.params)
+ */
+function buildUpdate(
+  table: string,
+  whereCol: string,
+  whereVal: any,
+  data: Record<string, any>,
+  extraSet: string = '',
+): { sql: string; params: any[] } | null {
+  const fields = Object.keys(data)
+  if (fields.length === 0) return null
+  const setParts = fields.map((f, i) => `"${f}" = $${i + 1}`)
+  if (extraSet) setParts.push(extraSet)
+  const params = fields.map((f) => data[f])
+  params.push(whereVal)
+  return {
+    sql: `UPDATE "${table}" SET ${setParts.join(', ')} WHERE "${whereCol}" = $${params.length}`,
+    params,
   }
 }
 
@@ -105,7 +138,7 @@ export async function saveSeoAction(input: SaveSeoInput): Promise<SaveSeoResult>
   let redirectCreated = false
 
   if (input.type === 'category') {
-    const existing = await (await getDb()).category.findUnique({ where: { id: input.id } })
+    const existing = await queryOne<any>(`SELECT * FROM "Category" WHERE id = $1`, [input.id])
     if (!existing) return { ok: false, error: 'Category not found.' }
 
     const oldSlug = existing.slug
@@ -114,7 +147,7 @@ export async function saveSeoAction(input: SaveSeoInput): Promise<SaveSeoResult>
 
     // If slug changed, ensure new slug isn't taken
     if (slugChanged) {
-      const taken = await (await getDb()).category.findUnique({ where: { slug: newSlug } })
+      const taken = await queryOne<any>(`SELECT id FROM "Category" WHERE slug = $1`, [newSlug])
       if (taken) return { ok: false, error: `Slug "${newSlug}" is already in use by another category.` }
     }
 
@@ -131,30 +164,35 @@ export async function saveSeoAction(input: SaveSeoInput): Promise<SaveSeoResult>
 
     try {
       // Try with the new SEO columns
-      await (await getDb()).category.update({
-        where: { id: input.id },
-        data: {
-          seoTitle: input.seoTitle || null,
-          seoDescription: input.seoDescription || null,
-          seoH1: input.h1 || null,
-          seoIntroText: input.introText || null,
-          seoOgImage: input.ogImage || null,
-          noindex: input.noindex,
-          inSitemap: input.inSitemap,
-          ...(slugChanged ? { slug: newSlug } : {}),
-        },
-      })
+      await query(
+        `UPDATE "Category"
+           SET "seoTitle" = $1, "seoDescription" = $2, "seoH1" = $3, "seoIntroText" = $4, "seoOgImage" = $5,
+               noindex = $6, "inSitemap" = $7, slug = $8, "updatedAt" = NOW()
+         WHERE id = $9`,
+        [
+          input.seoTitle || null,
+          input.seoDescription || null,
+          input.h1 || null,
+          input.introText || null,
+          input.ogImage || null,
+          input.noindex,
+          input.inSitemap,
+          slugChanged ? newSlug : existing.slug,
+          input.id,
+        ],
+      )
     } catch (e: any) {
       // Migration not applied — fall back to updating only pre-existing columns
       console.warn('[seo] category.update fell back to legacy columns:', e?.message?.slice(0, 100))
-      await (await getDb()).category.update({
-        where: { id: input.id },
-        data: {
-          seoTitle: input.seoTitle || null,
-          seoDescription: input.seoDescription || null,
-          ...(slugChanged ? { slug: newSlug } : {}),
-        },
-      })
+      await query(
+        `UPDATE "Category" SET "seoTitle" = $1, "seoDescription" = $2, slug = $3, "updatedAt" = NOW() WHERE id = $4`,
+        [
+          input.seoTitle || null,
+          input.seoDescription || null,
+          slugChanged ? newSlug : existing.slug,
+          input.id,
+        ],
+      )
     }
 
     // Audit log each changed field
@@ -177,30 +215,36 @@ export async function saveSeoAction(input: SaveSeoInput): Promise<SaveSeoResult>
       const fromPath = `/shop?category=${oldSlug}`
       const toPath = `/shop?category=${newSlug}`
       // Don't create a redirect if one already exists from this path
-      const existingRedirect = await (await getDb()).redirect.findUnique({ where: { fromPath } }).catch(() => null)
+      let existingRedirect: any = null
+      try {
+        existingRedirect = await queryOne<any>(`SELECT id FROM "Redirect" WHERE "fromPath" = $1`, [fromPath])
+      } catch { /* Redirect table may not exist (migration not applied) — treat as no existing redirect */ }
       if (!existingRedirect) {
-        await (await getDb()).redirect.create({
-          data: { fromPath, toPath, statusCode: 308, note: `slug change (category)`, createdById: user.id },
-        }).catch(() => {/* may collide with a same-path redirect; ignore */})
-        redirectCreated = true
+        try {
+          await query(
+            `INSERT INTO "Redirect" (id, "fromPath", "toPath", "statusCode", note, "createdById", "createdAt")
+             VALUES ($1, $2, $3, $4, $5, $6, NOW())`,
+            [crypto.randomUUID(), fromPath, toPath, 308, `slug change (category)`, user.id],
+          )
+          redirectCreated = true
+        } catch { /* may collide with a same-path redirect; ignore */ }
       }
     }
   } else if (input.type === 'product') {
-    const existing = await (await getDb()).product.findUnique({
-      where: { id: input.id },
-      select: {
-        ...PRODUCT_SELECT_BASE,
-        images: { orderBy: { position: 'asc' }, take: 1, select: { id: true, url: true, altText: true, position: true, productId: true } },
-      },
-    })
+    const existing = await queryOne<any>(`SELECT * FROM "Product" WHERE id = $1`, [input.id])
     if (!existing) return { ok: false, error: 'Product not found.' }
+    // Load the first image (ordered by position) for image-alt handling.
+    existing.images = await query<any>(
+      `SELECT id, url, "altText", position, "productId" FROM "ProductImage" WHERE "productId" = $1 ORDER BY position ASC LIMIT 1`,
+      [input.id],
+    )
 
     const oldSlug = existing.slug
     const newSlug = input.url
     const slugChanged = oldSlug !== newSlug
 
     if (slugChanged) {
-      const taken = await (await getDb()).product.findUnique({ where: { slug: newSlug } })
+      const taken = await queryOne<any>(`SELECT id FROM "Product" WHERE slug = $1`, [newSlug])
       if (taken) return { ok: false, error: `Slug "${newSlug}" is already in use by another product.` }
     }
 
@@ -217,40 +261,45 @@ export async function saveSeoAction(input: SaveSeoInput): Promise<SaveSeoResult>
     // Saving SEO does NOT change product.published or product.status
     try {
       // Try with the new SEO columns
-      await (await getDb()).product.update({
-        where: { id: input.id },
-        data: {
-          seoTitle: input.seoTitle || null,
-          seoDescription: input.seoDescription || null,
-          seoH1: input.h1 || null,
-          ogImage: input.ogImage || null,
-          noindex: input.noindex,
-          inSitemap: input.inSitemap,
-          ...(slugChanged ? { slug: newSlug } : {}),
-        },
-      })
+      await query(
+        `UPDATE "Product"
+           SET "seoTitle" = $1, "seoDescription" = $2, "seoH1" = $3, "ogImage" = $4,
+               noindex = $5, "inSitemap" = $6, slug = $7, "updatedAt" = NOW()
+         WHERE id = $8`,
+        [
+          input.seoTitle || null,
+          input.seoDescription || null,
+          input.h1 || null,
+          input.ogImage || null,
+          input.noindex,
+          input.inSitemap,
+          slugChanged ? newSlug : existing.slug,
+          input.id,
+        ],
+      )
     } catch (e: any) {
       // Migration not applied — fall back to updating only pre-existing columns
       console.warn('[seo] product.update fell back to legacy columns:', e?.message?.slice(0, 100))
-      await (await getDb()).product.update({
-        where: { id: input.id },
-        data: {
-          seoTitle: input.seoTitle || null,
-          seoDescription: input.seoDescription || null,
-          ogImage: input.ogImage || null,
-          ...(slugChanged ? { slug: newSlug } : {}),
-        },
-      })
+      await query(
+        `UPDATE "Product" SET "seoTitle" = $1, "seoDescription" = $2, "ogImage" = $3, slug = $4, "updatedAt" = NOW() WHERE id = $5`,
+        [
+          input.seoTitle || null,
+          input.seoDescription || null,
+          input.ogImage || null,
+          slugChanged ? newSlug : existing.slug,
+          input.id,
+        ],
+      )
     }
 
     // Update main image alt text if provided
     if (input.imageAlt !== undefined && existing.images.length > 0) {
       const mainImage = existing.images[0]
       if (mainImage.altText !== input.imageAlt) {
-        await (await getDb()).productImage.update({
-          where: { id: mainImage.id },
-          data: { altText: input.imageAlt || null },
-        })
+        await query(
+          `UPDATE "ProductImage" SET "altText" = $1 WHERE id = $2`,
+          [input.imageAlt || null, mainImage.id],
+        )
         await logChange({
           entityType: 'product',
           entityId: input.id,
@@ -279,18 +328,25 @@ export async function saveSeoAction(input: SaveSeoInput): Promise<SaveSeoResult>
     if (slugChanged) {
       const fromPath = `/product/${oldSlug}`
       const toPath = `/product/${newSlug}`
-      const existingRedirect = await (await getDb()).redirect.findUnique({ where: { fromPath } }).catch(() => null)
+      let existingRedirect: any = null
+      try {
+        existingRedirect = await queryOne<any>(`SELECT id FROM "Redirect" WHERE "fromPath" = $1`, [fromPath])
+      } catch {}
       if (!existingRedirect) {
-        await (await getDb()).redirect.create({
-          data: { fromPath, toPath, statusCode: 308, note: `slug change (product)`, createdById: user.id },
-        }).catch(() => {/* ignore collision */})
-        redirectCreated = true
+        try {
+          await query(
+            `INSERT INTO "Redirect" (id, "fromPath", "toPath", "statusCode", note, "createdById", "createdAt")
+             VALUES ($1, $2, $3, $4, $5, $6, NOW())`,
+            [crypto.randomUUID(), fromPath, toPath, 308, `slug change (product)`, user.id],
+          )
+          redirectCreated = true
+        } catch { /* ignore collision */ }
       }
     }
   } else if (input.type === 'service' || input.type === 'page') {
     // SeoOverride — keyed by route
     const route = input.id // for service/page, "id" IS the route
-    const existing = await (await getDb()).seoOverride.findUnique({ where: { route } })
+    const existing = await queryOne<any>(`SELECT * FROM "SeoOverride" WHERE route = $1`, [route])
     const name = existing?.name ?? route
 
     const oldValues = existing ? {
@@ -304,33 +360,41 @@ export async function saveSeoAction(input: SaveSeoInput): Promise<SaveSeoResult>
     } : null
 
     if (existing) {
-      await (await getDb()).seoOverride.update({
-        where: { route },
-        data: {
-          seoTitle: input.seoTitle || null,
-          seoDescription: input.seoDescription || null,
-          h1: input.h1 || null,
-          introText: input.introText || null,
-          ogImage: input.ogImage || null,
-          noindex: input.noindex,
-          inSitemap: input.inSitemap,
-        },
-      })
-    } else {
-      await (await getDb()).seoOverride.create({
-        data: {
+      await query(
+        `UPDATE "SeoOverride"
+           SET "seoTitle" = $1, "seoDescription" = $2, h1 = $3, "introText" = $4, "ogImage" = $5,
+               noindex = $6, "inSitemap" = $7, "updatedAt" = NOW()
+         WHERE route = $8`,
+        [
+          input.seoTitle || null,
+          input.seoDescription || null,
+          input.h1 || null,
+          input.introText || null,
+          input.ogImage || null,
+          input.noindex,
+          input.inSitemap,
           route,
-          contentType: input.type,
+        ],
+      )
+    } else {
+      await query(
+        `INSERT INTO "SeoOverride"
+           (id, route, "contentType", name, "seoTitle", "seoDescription", h1, "introText", "ogImage", noindex, "inSitemap", "createdAt", "updatedAt")
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NOW(), NOW())`,
+        [
+          crypto.randomUUID(),
+          route,
+          input.type,
           name,
-          seoTitle: input.seoTitle || null,
-          seoDescription: input.seoDescription || null,
-          h1: input.h1 || null,
-          introText: input.introText || null,
-          ogImage: input.ogImage || null,
-          noindex: input.noindex,
-          inSitemap: input.inSitemap,
-        },
-      })
+          input.seoTitle || null,
+          input.seoDescription || null,
+          input.h1 || null,
+          input.introText || null,
+          input.ogImage || null,
+          input.noindex,
+          input.inSitemap,
+        ],
+      )
     }
 
     if (oldValues) {
@@ -385,39 +449,43 @@ export async function fillFromTemplateAction(input: {
   let filledCount = 0
 
   if (input.type === 'category') {
-    const r = await (await getDb()).category.findUnique({ where: { id: input.id } })
+    const r = await queryOne<any>(`SELECT * FROM "Category" WHERE id = $1`, [input.id])
     if (!r) return { ok: false, error: 'Category not found.' }
     const data: any = {}
     if (!r.seoTitle) { data.seoTitle = fillTemplate(tpl.titleTemplate, input.name); filledCount++ }
     if (!r.seoDescription) { data.seoDescription = fillTemplate(tpl.descriptionTemplate, input.name); filledCount++ }
     if (!r.seoH1) { data.seoH1 = input.name; filledCount++ }
     if (tpl.introTemplate && !r.seoIntroText) { data.seoIntroText = fillTemplate(tpl.introTemplate, input.name); filledCount++ }
-    if (filledCount > 0) await (await getDb()).category.update({ where: { id: input.id }, data })
+    if (filledCount > 0) {
+      const u = buildUpdate('Category', 'id', input.id, data, '"updatedAt" = NOW()')
+      if (u) await query(u.sql, u.params)
+    }
   } else if (input.type === 'product') {
-    const r = await (await getDb()).product.findUnique({
-      where: { id: input.id },
-      select: {
-        ...PRODUCT_SELECT_BASE,
-        images: { orderBy: { position: 'asc' }, take: 1, select: { id: true, url: true, altText: true, position: true, productId: true } },
-      },
-    })
+    const r = await queryOne<any>(`SELECT * FROM "Product" WHERE id = $1`, [input.id])
     if (!r) return { ok: false, error: 'Product not found.' }
+    r.images = await query<any>(
+      `SELECT id, url, "altText", position, "productId" FROM "ProductImage" WHERE "productId" = $1 ORDER BY position ASC LIMIT 1`,
+      [input.id],
+    )
     const data: any = {}
     if (!r.seoTitle) { data.seoTitle = fillTemplate(tpl.titleTemplate, input.name); filledCount++ }
     if (!r.seoDescription) { data.seoDescription = fillTemplate(tpl.descriptionTemplate, input.name); filledCount++ }
     if (!r.seoH1) { data.seoH1 = input.name; filledCount++ }
-    if (filledCount > 0) await (await getDb()).product.update({ where: { id: input.id }, data })
+    if (filledCount > 0) {
+      const u = buildUpdate('Product', 'id', input.id, data, '"updatedAt" = NOW()')
+      if (u) await query(u.sql, u.params)
+    }
     // Image alt
     if (tpl.altTemplate && r.images.length > 0 && !r.images[0].altText) {
-      await (await getDb()).productImage.update({
-        where: { id: r.images[0].id },
-        data: { altText: fillTemplate(tpl.altTemplate, input.name) },
-      })
+      await query(
+        `UPDATE "ProductImage" SET "altText" = $1 WHERE id = $2`,
+        [fillTemplate(tpl.altTemplate, input.name), r.images[0].id],
+      )
       filledCount++
     }
   } else if (input.type === 'service' || input.type === 'page') {
     const route = input.id
-    const existing = await (await getDb()).seoOverride.findUnique({ where: { route } })
+    const existing = await queryOne<any>(`SELECT * FROM "SeoOverride" WHERE route = $1`, [route])
     const data: any = {
       route,
       contentType: input.type,
@@ -433,19 +501,26 @@ export async function fillFromTemplateAction(input: {
       if (data.seoDescription && !existing.seoDescription) upd.seoDescription = data.seoDescription
       if (data.h1 && !existing.h1) upd.h1 = data.h1
       if (data.introText && !existing.introText) upd.introText = data.introText
-      if (Object.keys(upd).length > 0) await (await getDb()).seoOverride.update({ where: { route }, data: upd })
+      if (Object.keys(upd).length > 0) {
+        const u = buildUpdate('SeoOverride', 'route', route, upd, '"updatedAt" = NOW()')
+        if (u) await query(u.sql, u.params)
+      }
     } else if (filledCount > 0) {
-      await (await getDb()).seoOverride.create({
-        data: {
+      await query(
+        `INSERT INTO "SeoOverride"
+           (id, route, "contentType", name, "seoTitle", "seoDescription", h1, "introText", "createdAt", "updatedAt")
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW(), NOW())`,
+        [
+          crypto.randomUUID(),
           route,
-          contentType: input.type,
-          name: input.name,
-          seoTitle: data.seoTitle ?? null,
-          seoDescription: data.seoDescription ?? null,
-          h1: data.h1 ?? null,
-          introText: data.introText ?? null,
-        },
-      })
+          input.type,
+          input.name,
+          data.seoTitle ?? null,
+          data.seoDescription ?? null,
+          data.h1 ?? null,
+          data.introText ?? null,
+        ],
+      )
     }
   }
 
@@ -479,7 +554,7 @@ export async function applyTemplatesToAllAction(): Promise<{ ok: true; filledCou
     const tpl = await getTemplate(type)
 
     if (type === 'category') {
-      const rows = await (await getDb()).category.findMany()
+      const rows = await query<any>(`SELECT * FROM "Category"`)
       for (const r of rows) {
         const data: any = {}
         if (!r.seoTitle) data.seoTitle = fillTemplate(tpl.titleTemplate, r.name)
@@ -487,31 +562,41 @@ export async function applyTemplatesToAllAction(): Promise<{ ok: true; filledCou
         if (!r.seoH1) data.seoH1 = r.name
         if (tpl.introTemplate && !r.seoIntroText) data.seoIntroText = fillTemplate(tpl.introTemplate, r.name)
         if (Object.keys(data).length > 0) {
-          await (await getDb()).category.update({ where: { id: r.id }, data })
+          const u = buildUpdate('Category', 'id', r.id, data, '"updatedAt" = NOW()')
+          if (u) await query(u.sql, u.params)
           const n = Object.keys(data).length
           byType.category += n
           total += n
         }
       }
     } else if (type === 'product') {
-      const rows = await (await getDb()).product.findMany({
-        select: {
-          ...PRODUCT_SELECT_BASE,
-          images: { orderBy: { position: 'asc' }, take: 1, select: { id: true, url: true, altText: true, position: true, productId: true } },
-        },
-      })
+      const rows = await query<any>(`SELECT * FROM "Product"`)
+      // Load the first image per product in a single query (DISTINCT ON picks
+      // the lowest-position image per productId). Mirrors Prisma's
+      // `images: { orderBy: { position: 'asc' }, take: 1 }` nested select.
+      const imageRows = await query<any>(
+        `SELECT DISTINCT ON ("productId") id, "productId", "altText", position
+         FROM "ProductImage"
+         ORDER BY "productId", position ASC`,
+      )
+      const imageByProduct = new Map(imageRows.map((im) => [im.productId, im]))
       for (const r of rows) {
+        r.images = imageByProduct.has(r.id) ? [imageByProduct.get(r.id)] : []
         const data: any = {}
         if (!r.seoTitle) data.seoTitle = fillTemplate(tpl.titleTemplate, r.name)
         if (!r.seoDescription) data.seoDescription = fillTemplate(tpl.descriptionTemplate, r.name)
         if (!r.seoH1) data.seoH1 = r.name
         let n = 0
         if (Object.keys(data).length > 0) {
-          await (await getDb()).product.update({ where: { id: r.id }, data })
+          const u = buildUpdate('Product', 'id', r.id, data, '"updatedAt" = NOW()')
+          if (u) await query(u.sql, u.params)
           n += Object.keys(data).length
         }
         if (tpl.altTemplate && r.images.length > 0 && !r.images[0].altText) {
-          await (await getDb()).productImage.update({ where: { id: r.images[0].id }, data: { altText: fillTemplate(tpl.altTemplate, r.name) } })
+          await query(
+            `UPDATE "ProductImage" SET "altText" = $1 WHERE id = $2`,
+            [fillTemplate(tpl.altTemplate, r.name), r.images[0].id],
+          )
           n++
         }
         byType.product += n
@@ -521,7 +606,8 @@ export async function applyTemplatesToAllAction(): Promise<{ ok: true; filledCou
       const routes = type === 'service'
         ? (await import('@/lib/services-data')).SERVICES.map((s) => ({ route: `/services/${s.slug}`, name: s.name }))
         : (await import('@/lib/seo')).STATIC_PAGES.map((p) => ({ route: p.route, name: p.name }))
-      const existing = new Map((await (await getDb()).seoOverride.findMany({ where: { contentType: type } })).map((o) => [o.route, o]))
+      const existingRows = await query<any>(`SELECT * FROM "SeoOverride" WHERE "contentType" = $1`, [type])
+      const existing = new Map(existingRows.map((o) => [o.route, o]))
       for (const r of routes) {
         const ex = existing.get(r.route)
         const upd: any = {}
@@ -531,11 +617,24 @@ export async function applyTemplatesToAllAction(): Promise<{ ok: true; filledCou
         if (tpl.introTemplate && !ex?.introText) upd.introText = fillTemplate(tpl.introTemplate, r.name)
         if (Object.keys(upd).length > 0) {
           if (ex) {
-            await (await getDb()).seoOverride.update({ where: { route: r.route }, data: upd })
+            const u = buildUpdate('SeoOverride', 'route', r.route, upd, '"updatedAt" = NOW()')
+            if (u) await query(u.sql, u.params)
           } else {
-            await (await getDb()).seoOverride.create({
-              data: { route: r.route, contentType: type, name: r.name, ...upd },
-            })
+            await query(
+              `INSERT INTO "SeoOverride"
+                 (id, route, "contentType", name, "seoTitle", "seoDescription", h1, "introText", "createdAt", "updatedAt")
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW(), NOW())`,
+              [
+                crypto.randomUUID(),
+                r.route,
+                type,
+                r.name,
+                upd.seoTitle ?? null,
+                upd.seoDescription ?? null,
+                upd.h1 ?? null,
+                upd.introText ?? null,
+              ],
+            )
           }
           const n = Object.keys(upd).length
           byType[type] += n
@@ -561,27 +660,34 @@ export async function saveTemplateAction(input: {
   altTemplate: string
 }): Promise<{ ok: true } | { ok: false; error: string }> {
   await requireSuperAdmin()
-  const existing = await (await getDb()).seoTemplate.findUnique({ where: { contentType: input.contentType } })
+  const existing = await queryOne<any>(`SELECT * FROM "SeoTemplate" WHERE "contentType" = $1`, [input.contentType])
   if (existing) {
-    await (await getDb()).seoTemplate.update({
-      where: { contentType: input.contentType },
-      data: {
-        titleTemplate: input.titleTemplate || null,
-        descriptionTemplate: input.descriptionTemplate || null,
-        introTemplate: input.introTemplate || null,
-        altTemplate: input.altTemplate || null,
-      },
-    })
+    await query(
+      `UPDATE "SeoTemplate"
+          SET "titleTemplate" = $1, "descriptionTemplate" = $2, "introTemplate" = $3, "altTemplate" = $4, "updatedAt" = NOW()
+        WHERE "contentType" = $5`,
+      [
+        input.titleTemplate || null,
+        input.descriptionTemplate || null,
+        input.introTemplate || null,
+        input.altTemplate || null,
+        input.contentType,
+      ],
+    )
   } else {
-    await (await getDb()).seoTemplate.create({
-      data: {
-        contentType: input.contentType,
-        titleTemplate: input.titleTemplate || null,
-        descriptionTemplate: input.descriptionTemplate || null,
-        introTemplate: input.introTemplate || null,
-        altTemplate: input.altTemplate || null,
-      },
-    })
+    await query(
+      `INSERT INTO "SeoTemplate"
+         (id, "contentType", "titleTemplate", "descriptionTemplate", "introTemplate", "altTemplate", "updatedAt")
+       VALUES ($1, $2, $3, $4, $5, $6, NOW())`,
+      [
+        crypto.randomUUID(),
+        input.contentType,
+        input.titleTemplate || null,
+        input.descriptionTemplate || null,
+        input.introTemplate || null,
+        input.altTemplate || null,
+      ],
+    )
   }
   revalidatePath('/admin/seo/templates')
   return { ok: true }
@@ -607,26 +713,35 @@ export async function addRedirectAction(input: {
     return { ok: false, error: 'Source and destination must be different.' }
   }
   // Prevent redirect loops: from must not equal a destination that already redirects back
-  const existing = await (await getDb()).redirect.findUnique({ where: { fromPath: from } }).catch(() => null)
+  let existing: any = null
+  try {
+    existing = await queryOne<any>(`SELECT id FROM "Redirect" WHERE "fromPath" = $1`, [from])
+  } catch {}
   if (existing) {
     return { ok: false, error: `A redirect from ${from} already exists.` }
   }
   // Check chain: if "to" is itself a redirect source, we'd create a chain.
   // Allow it but warn — next step could be to flatten, but for now we accept 1-hop chains.
-  const reverse = await (await getDb()).redirect.findUnique({ where: { fromPath: to } }).catch(() => null)
+  let reverse: any = null
+  try {
+    reverse = await queryOne<any>(`SELECT id FROM "Redirect" WHERE "fromPath" = $1`, [to])
+  } catch {}
   if (reverse) {
     return { ok: false, error: `Destination ${to} is itself a redirect source. This would create a loop.` }
   }
   const user = await getCurrentStaffUser()
-  await (await getDb()).redirect.create({
-    data: {
-      fromPath: from,
-      toPath: to,
-      statusCode: input.statusCode ?? 308,
-      note: input.note ?? 'manual',
-      createdById: user?.id,
-    },
-  })
+  await query(
+    `INSERT INTO "Redirect" (id, "fromPath", "toPath", "statusCode", note, "createdById", "createdAt")
+     VALUES ($1, $2, $3, $4, $5, $6, NOW())`,
+    [
+      crypto.randomUUID(),
+      from,
+      to,
+      num(input.statusCode ?? 308),
+      input.note ?? 'manual',
+      user?.id ?? null,
+    ],
+  )
   revalidatePath('/admin/seo/redirects')
   revalidatePath('/', 'layout')
   return { ok: true }
@@ -634,7 +749,9 @@ export async function addRedirectAction(input: {
 
 export async function deleteRedirectAction(id: string): Promise<{ ok: true } | { ok: false; error: string }> {
   await requireSuperAdmin()
-  await (await getDb()).redirect.delete({ where: { id } }).catch(() => {/* ignore */})
+  try {
+    await query(`DELETE FROM "Redirect" WHERE id = $1`, [id])
+  } catch { /* ignore */ }
   revalidatePath('/admin/seo/redirects')
   revalidatePath('/', 'layout')
   return { ok: true }

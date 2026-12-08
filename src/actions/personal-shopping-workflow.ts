@@ -1,5 +1,5 @@
 'use server'
-import { getDb } from '@/lib/db-lazy'
+import { query, queryOne, num } from '@/lib/db-pg'
 
 /**
  * Personal Shopping workflow server actions — admin side.
@@ -46,14 +46,11 @@ async function writePSEvent(
   note?: string | null,
 ) {
   try {
-    await (await getDb()).pSEvent.create({
-      data: {
-        requestId,
-        actorId: actorId ?? null,
-        actorType,
-        note: note ?? null,
-      },
-    })
+    await query(
+      `INSERT INTO "PSEvent" (id, "requestId", "actorId", "actorType", note, "createdAt")
+       VALUES ($1, $2, $3, $4, $5, NOW())`,
+      [crypto.randomUUID(), requestId, actorId ?? null, actorType, note ?? null],
+    )
   } catch (e) {
     console.warn('[personal-shopping-workflow] writePSEvent failed:', (e as Error).message)
   }
@@ -77,22 +74,28 @@ async function computeFittingTotal(requestId: string): Promise<{
   extraBlocks: number
   elapsed: number
 }> {
-  const items = await (await getDb()).pSItem.findMany({
-    where: { requestId, decision: 'KEEP' },
-    select: { price: true },
-  })
-  const subtotal = items.reduce((s, i) => s + i.price, 0)
+  const items = await query<{ price: number }>(
+    `SELECT price FROM "PSItem" WHERE "requestId" = $1 AND decision = 'KEEP'`,
+    [requestId],
+  )
+  const subtotal = items.reduce((s, i) => s + num(i.price), 0)
 
-  const req = await (await getDb()).personalShoppingRequest.findUnique({
-    where: { id: requestId },
-    select: { fittingElapsedMinutes: true },
-  })
-  const elapsed = req?.fittingElapsedMinutes ?? 0
+  const req = await queryOne<{ fittingElapsedMinutes: number }>(
+    `SELECT "fittingElapsedMinutes" FROM "PersonalShoppingRequest" WHERE id = $1`,
+    [requestId],
+  )
+  const elapsed = num(req?.fittingElapsedMinutes)
 
-  const settings = await (await getDb()).pSServiceSetting.findUnique({ where: { id: 'singleton' } })
-  const includedMinutes = settings?.includedMinutes ?? 60
-  const extraBlockMinutes = settings?.extraBlockMinutes ?? 30
-  const extraBlockFee = settings?.extraBlockFee ?? 5000
+  const settings = await queryOne<{
+    includedMinutes: number
+    extraBlockMinutes: number
+    extraBlockFee: number
+  }>(
+    `SELECT "includedMinutes", "extraBlockMinutes", "extraBlockFee" FROM "PSServiceSetting" WHERE id = 'singleton'`,
+  )
+  const includedMinutes = settings ? num(settings.includedMinutes) : 60
+  const extraBlockMinutes = settings ? num(settings.extraBlockMinutes) : 30
+  const extraBlockFee = settings ? num(settings.extraBlockFee) : 5000
 
   const extraBlocks = Math.max(
     0,
@@ -114,10 +117,10 @@ export async function adminAssignPSStylist(requestId: string, stylistId: string 
   // Validate stylist — must be a non-customer user
   let stylist: { id: string; name: string | null; email: string } | null = null
   if (stylistId) {
-    stylist = await (await getDb()).user.findUnique({
-      where: { id: stylistId },
-      select: { id: true, name: true, email: true, role: true },
-    })
+    stylist = await queryOne<{ id: string; name: string | null; email: string; role: string }>(
+      `SELECT id, name, email, role FROM "User" WHERE id = $1`,
+      [stylistId],
+    )
     if (!stylist) return { ok: false, error: 'Stylist not found.' } as const
     // Accept any non-customer role as a stylist (CUSTOMER_SUPPORT, SALES,
     // MANAGER, ADMIN can all be assigned; CUSTOMER cannot).
@@ -126,17 +129,17 @@ export async function adminAssignPSStylist(requestId: string, stylistId: string 
     }
   }
 
-  const req = await (await getDb()).personalShoppingRequest.findUnique({
-    where: { id: requestId },
-    select: { id: true, ref: true, status: true },
-  })
+  const req = await queryOne<{ id: string; ref: string; status: string }>(
+    `SELECT id, ref, status FROM "PersonalShoppingRequest" WHERE id = $1`,
+    [requestId],
+  )
   if (!req) return { ok: false, error: 'Request not found.' } as const
 
   try {
-    await (await getDb()).personalShoppingRequest.update({
-      where: { id: requestId },
-      data: { stylistId },
-    })
+    await query(
+      `UPDATE "PersonalShoppingRequest" SET "stylistId" = $1, "updatedAt" = NOW() WHERE id = $2`,
+      [stylistId, requestId],
+    )
   } catch (e: any) {
     return { ok: false, error: e?.message ?? 'Could not assign stylist.' } as const
   }
@@ -168,20 +171,20 @@ export async function adminAcceptPSRequest(requestId: string) {
   const admin = await requireStaffWithPermission('service.enquiry.manage')
   if (!requestId) return { ok: false, error: 'Request ID required.' } as const
 
-  const req = await (await getDb()).personalShoppingRequest.findUnique({
-    where: { id: requestId },
-    select: { id: true, ref: true, status: true },
-  })
+  const req = await queryOne<{ id: string; ref: string; status: string }>(
+    `SELECT id, ref, status FROM "PersonalShoppingRequest" WHERE id = $1`,
+    [requestId],
+  )
   if (!req) return { ok: false, error: 'Request not found.' } as const
   if (req.status !== 'NEW') {
     return { ok: false, error: 'Only new requests can be accepted.' } as const
   }
 
   try {
-    await (await getDb()).personalShoppingRequest.update({
-      where: { id: requestId },
-      data: { status: 'SOURCING' },
-    })
+    await query(
+      `UPDATE "PersonalShoppingRequest" SET status = 'SOURCING', "updatedAt" = NOW() WHERE id = $1`,
+      [requestId],
+    )
   } catch (e: any) {
     return { ok: false, error: e?.message ?? 'Could not accept request.' } as const
   }
@@ -234,10 +237,10 @@ export async function adminAddPSItem(
     return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid item.' } as const
   }
 
-  const req = await (await getDb()).personalShoppingRequest.findUnique({
-    where: { id: requestId },
-    select: { id: true, ref: true, status: true },
-  })
+  const req = await queryOne<{ id: string; ref: string; status: string }>(
+    `SELECT id, ref, status FROM "PersonalShoppingRequest" WHERE id = $1`,
+    [requestId],
+  )
   if (!req) return { ok: false, error: 'Request not found.' } as const
   // Items can be added while SOURCING — but we also allow it earlier
   // (NEW) so a stylist can prepare a draft before formally accepting.
@@ -249,22 +252,27 @@ export async function adminAddPSItem(
   }
 
   try {
-    const created = await (await getDb()).pSItem.create({
-      data: {
+    const itemId = crypto.randomUUID()
+    const trimmedName = parsed.data.name.trim()
+    await query(
+      `INSERT INTO "PSItem" (id, "requestId", name, category, size, price, source, "stylistNote", decision, "createdAt")
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'PENDING', NOW())`,
+      [
+        itemId,
         requestId,
-        name: parsed.data.name.trim(),
-        category: parsed.data.category,
-        size: parsed.data.size.trim(),
-        price: parsed.data.price,
-        source: parsed.data.source.trim(),
-        stylistNote: parsed.data.stylistNote?.trim() || null,
-      },
-    })
+        trimmedName,
+        parsed.data.category,
+        parsed.data.size.trim(),
+        parsed.data.price,
+        parsed.data.source.trim(),
+        parsed.data.stylistNote?.trim() || null,
+      ],
+    )
     await writePSEvent(
       requestId,
       null,
       'STAFF',
-      `Added item "${created.name}" (${created.category}, ₦${created.price.toLocaleString()}) to ${req.ref}`,
+      `Added item "${trimmedName}" (${parsed.data.category}, ₦${parsed.data.price.toLocaleString()}) to ${req.ref}`,
     )
   } catch (e: any) {
     return { ok: false, error: e?.message ?? 'Could not add item.' } as const
@@ -278,14 +286,14 @@ export async function adminRemovePSItem(itemId: string) {
   await requireStaffWithPermission('service.enquiry.manage')
   if (!itemId) return { ok: false, error: 'Item ID required.' } as const
 
-  const item = await (await getDb()).pSItem.findUnique({
-    where: { id: itemId },
-    select: { id: true, requestId: true, name: true },
-  })
+  const item = await queryOne<{ id: string; requestId: string; name: string }>(
+    `SELECT id, "requestId", name FROM "PSItem" WHERE id = $1`,
+    [itemId],
+  )
   if (!item) return { ok: false, error: 'Item not found.' } as const
 
   try {
-    await (await getDb()).pSItem.delete({ where: { id: itemId } })
+    await query(`DELETE FROM "PSItem" WHERE id = $1`, [itemId])
   } catch (e: any) {
     return { ok: false, error: e?.message ?? 'Could not remove item.' } as const
   }
@@ -304,10 +312,10 @@ export async function adminSendShortlist(requestId: string) {
   const admin = await requireStaffWithPermission('service.enquiry.manage')
   if (!requestId) return { ok: false, error: 'Request ID required.' } as const
 
-  const req = await (await getDb()).personalShoppingRequest.findUnique({
-    where: { id: requestId },
-    select: { id: true, ref: true, status: true, reviewMethod: true },
-  })
+  const req = await queryOne<{ id: string; ref: string; status: string; reviewMethod: string }>(
+    `SELECT id, ref, status, "reviewMethod" FROM "PersonalShoppingRequest" WHERE id = $1`,
+    [requestId],
+  )
   if (!req) return { ok: false, error: 'Request not found.' } as const
   if (req.status !== 'SOURCING') {
     return {
@@ -316,17 +324,17 @@ export async function adminSendShortlist(requestId: string) {
     } as const
   }
 
-  const items = await (await getDb()).pSItem.findMany({
-    where: { requestId },
-    select: { id: true, price: true },
-  })
+  const items = await query<{ id: string; price: number }>(
+    `SELECT id, price FROM "PSItem" WHERE "requestId" = $1`,
+    [requestId],
+  )
   if (items.length < 2) {
     return {
       ok: false,
       error: 'Add at least 2 items before sending the shortlist.',
     } as const
   }
-  if (!items.every((i) => i.price > 0)) {
+  if (!items.every((i) => num(i.price) > 0)) {
     return {
       ok: false,
       error: 'Every item must have a price greater than ₦0.',
@@ -334,10 +342,10 @@ export async function adminSendShortlist(requestId: string) {
   }
 
   try {
-    await (await getDb()).personalShoppingRequest.update({
-      where: { id: requestId },
-      data: { status: 'SENT' },
-    })
+    await query(
+      `UPDATE "PersonalShoppingRequest" SET status = 'SENT', "updatedAt" = NOW() WHERE id = $1`,
+      [requestId],
+    )
   } catch (e: any) {
     return { ok: false, error: e?.message ?? 'Could not send shortlist.' } as const
   }
@@ -388,21 +396,21 @@ export async function adminRecordItemDecision(
     return { ok: false, error: 'Invalid decision.' } as const
   }
 
-  const item = await (await getDb()).pSItem.findUnique({
-    where: { id: itemId },
-    select: { id: true, requestId: true, name: true, decision: true },
-  })
+  const item = await queryOne<{ id: string; requestId: string; name: string; decision: string }>(
+    `SELECT id, "requestId", name, decision FROM "PSItem" WHERE id = $1`,
+    [itemId],
+  )
   if (!item) return { ok: false, error: 'Item not found.' } as const
 
   try {
-    await (await getDb()).pSItem.update({
-      where: { id: itemId },
-      data: {
-        decision: parsed.data,
-        decisionNote:
-          parsed.data === 'WANTS_DIFFERENT' ? (note?.trim() || null) : null,
-      },
-    })
+    await query(
+      `UPDATE "PSItem" SET decision = $1, "decisionNote" = $2 WHERE id = $3`,
+      [
+        parsed.data,
+        parsed.data === 'WANTS_DIFFERENT' ? (note?.trim() || null) : null,
+        itemId,
+      ],
+    )
   } catch (e: any) {
     return { ok: false, error: e?.message ?? 'Could not record decision.' } as const
   }
@@ -425,10 +433,10 @@ export async function adminApproveChoices(requestId: string) {
   const admin = await requireStaffWithPermission('service.enquiry.manage')
   if (!requestId) return { ok: false, error: 'Request ID required.' } as const
 
-  const req = await (await getDb()).personalShoppingRequest.findUnique({
-    where: { id: requestId },
-    select: { id: true, ref: true, status: true },
-  })
+  const req = await queryOne<{ id: string; ref: string; status: string }>(
+    `SELECT id, ref, status FROM "PersonalShoppingRequest" WHERE id = $1`,
+    [requestId],
+  )
   if (!req) return { ok: false, error: 'Request not found.' } as const
   if (req.status !== 'SENT') {
     return {
@@ -437,15 +445,17 @@ export async function adminApproveChoices(requestId: string) {
     } as const
   }
 
-  const keptCount = await (await getDb()).pSItem.count({
-    where: { requestId, decision: 'KEEP' },
-  })
+  const keptRow = await queryOne<{ c: number }>(
+    `SELECT COUNT(*)::int AS c FROM "PSItem" WHERE "requestId" = $1 AND decision = 'KEEP'`,
+    [requestId],
+  )
+  const keptCount = num(keptRow?.c)
 
   try {
-    await (await getDb()).personalShoppingRequest.update({
-      where: { id: requestId },
-      data: { status: 'APPROVED' },
-    })
+    await query(
+      `UPDATE "PersonalShoppingRequest" SET status = 'APPROVED', "updatedAt" = NOW() WHERE id = $1`,
+      [requestId],
+    )
   } catch (e: any) {
     return { ok: false, error: e?.message ?? 'Could not approve choices.' } as const
   }
@@ -481,17 +491,17 @@ export async function adminQuoteDeliveryFee(requestId: string, fee: number) {
     return { ok: false, error: 'Fee must be a non-negative number.' } as const
   }
 
-  const req = await (await getDb()).personalShoppingRequest.findUnique({
-    where: { id: requestId },
-    select: { id: true, ref: true, status: true },
-  })
+  const req = await queryOne<{ id: string; ref: string; status: string }>(
+    `SELECT id, ref, status FROM "PersonalShoppingRequest" WHERE id = $1`,
+    [requestId],
+  )
   if (!req) return { ok: false, error: 'Request not found.' } as const
 
   try {
-    await (await getDb()).personalShoppingRequest.update({
-      where: { id: requestId },
-      data: { deliveryFeeQuoted: Math.round(fee) },
-    })
+    await query(
+      `UPDATE "PersonalShoppingRequest" SET "deliveryFeeQuoted" = $1, "updatedAt" = NOW() WHERE id = $2`,
+      [Math.round(fee), requestId],
+    )
   } catch (e: any) {
     return { ok: false, error: e?.message ?? 'Could not quote delivery fee.' } as const
   }
@@ -520,10 +530,10 @@ export async function adminSendPaymentLink(requestId: string) {
   const admin = await requireStaffWithPermission('service.enquiry.manage')
   if (!requestId) return { ok: false, error: 'Request ID required.' } as const
 
-  const req = await (await getDb()).personalShoppingRequest.findUnique({
-    where: { id: requestId },
-    select: { id: true, ref: true, status: true, paymentMethod: true },
-  })
+  const req = await queryOne<{ id: string; ref: string; status: string; paymentMethod: string | null }>(
+    `SELECT id, ref, status, "paymentMethod" FROM "PersonalShoppingRequest" WHERE id = $1`,
+    [requestId],
+  )
   if (!req) return { ok: false, error: 'Request not found.' } as const
   if (req.status !== 'APPROVED') {
     return {
@@ -533,10 +543,10 @@ export async function adminSendPaymentLink(requestId: string) {
   }
 
   try {
-    await (await getDb()).personalShoppingRequest.update({
-      where: { id: requestId },
-      data: { paymentMethod: 'link' },
-    })
+    await query(
+      `UPDATE "PersonalShoppingRequest" SET "paymentMethod" = 'link', "updatedAt" = NOW() WHERE id = $1`,
+      [requestId],
+    )
   } catch (e: any) {
     return { ok: false, error: e?.message ?? 'Could not send payment link.' } as const
   }
@@ -556,10 +566,10 @@ export async function adminApprovePayOnDelivery(requestId: string) {
   const admin = await requireStaffWithPermission('service.enquiry.manage')
   if (!requestId) return { ok: false, error: 'Request ID required.' } as const
 
-  const req = await (await getDb()).personalShoppingRequest.findUnique({
-    where: { id: requestId },
-    select: { id: true, ref: true, status: true, isLagos: true },
-  })
+  const req = await queryOne<{ id: string; ref: string; status: string; isLagos: boolean }>(
+    `SELECT id, ref, status, "isLagos" FROM "PersonalShoppingRequest" WHERE id = $1`,
+    [requestId],
+  )
   if (!req) return { ok: false, error: 'Request not found.' } as const
   if (req.status !== 'APPROVED') {
     return {
@@ -575,10 +585,10 @@ export async function adminApprovePayOnDelivery(requestId: string) {
   }
 
   try {
-    await (await getDb()).personalShoppingRequest.update({
-      where: { id: requestId },
-      data: { paymentMethod: 'cod', status: 'PAID' },
-    })
+    await query(
+      `UPDATE "PersonalShoppingRequest" SET "paymentMethod" = 'cod', status = 'PAID', "updatedAt" = NOW() WHERE id = $1`,
+      [requestId],
+    )
   } catch (e: any) {
     return { ok: false, error: e?.message ?? 'Could not approve pay-on-delivery.' } as const
   }
@@ -607,17 +617,19 @@ export async function adminMarkPSPaid(requestId: string) {
   const admin = await requireStaffWithPermission('service.enquiry.manage')
   if (!requestId) return { ok: false, error: 'Request ID required.' } as const
 
-  const req = await (await getDb()).personalShoppingRequest.findUnique({
-    where: { id: requestId },
-    select: { id: true, ref: true, status: true },
-  })
+  const req = await queryOne<{ id: string; ref: string; status: string }>(
+    `SELECT id, ref, status FROM "PersonalShoppingRequest" WHERE id = $1`,
+    [requestId],
+  )
   if (!req) return { ok: false, error: 'Request not found.' } as const
 
   try {
-    await (await getDb()).personalShoppingRequest.update({
-      where: { id: requestId },
-      data: { paymentMethod: 'paid', status: 'PAID', paidAt: new Date() },
-    })
+    await query(
+      `UPDATE "PersonalShoppingRequest"
+       SET "paymentMethod" = 'paid', status = 'PAID', "paidAt" = $1, "updatedAt" = NOW()
+       WHERE id = $2`,
+      [new Date(), requestId],
+    )
   } catch (e: any) {
     return { ok: false, error: e?.message ?? 'Could not mark paid.' } as const
   }
@@ -653,10 +665,10 @@ export async function adminDispatch(requestId: string, riderName: string) {
     return { ok: false, error: 'Rider name is required.' } as const
   }
 
-  const req = await (await getDb()).personalShoppingRequest.findUnique({
-    where: { id: requestId },
-    select: { id: true, ref: true, status: true },
-  })
+  const req = await queryOne<{ id: string; ref: string; status: string }>(
+    `SELECT id, ref, status FROM "PersonalShoppingRequest" WHERE id = $1`,
+    [requestId],
+  )
   if (!req) return { ok: false, error: 'Request not found.' } as const
   if (req.status !== 'PAID') {
     return {
@@ -666,10 +678,10 @@ export async function adminDispatch(requestId: string, riderName: string) {
   }
 
   try {
-    await (await getDb()).personalShoppingRequest.update({
-      where: { id: requestId },
-      data: { riderName: riderName.trim(), status: 'FULFILLING' },
-    })
+    await query(
+      `UPDATE "PersonalShoppingRequest" SET "riderName" = $1, status = 'FULFILLING', "updatedAt" = NOW() WHERE id = $2`,
+      [riderName.trim(), requestId],
+    )
   } catch (e: any) {
     return { ok: false, error: e?.message ?? 'Could not dispatch.' } as const
   }
@@ -698,10 +710,10 @@ export async function adminMarkDelivered(requestId: string) {
   const admin = await requireStaffWithPermission('service.enquiry.manage')
   if (!requestId) return { ok: false, error: 'Request ID required.' } as const
 
-  const req = await (await getDb()).personalShoppingRequest.findUnique({
-    where: { id: requestId },
-    select: { id: true, ref: true, status: true },
-  })
+  const req = await queryOne<{ id: string; ref: string; status: string }>(
+    `SELECT id, ref, status FROM "PersonalShoppingRequest" WHERE id = $1`,
+    [requestId],
+  )
   if (!req) return { ok: false, error: 'Request not found.' } as const
   if (req.status !== 'FULFILLING') {
     return {
@@ -711,10 +723,10 @@ export async function adminMarkDelivered(requestId: string) {
   }
 
   try {
-    await (await getDb()).personalShoppingRequest.update({
-      where: { id: requestId },
-      data: { status: 'DONE' },
-    })
+    await query(
+      `UPDATE "PersonalShoppingRequest" SET status = 'DONE', "updatedAt" = NOW() WHERE id = $1`,
+      [requestId],
+    )
   } catch (e: any) {
     return { ok: false, error: e?.message ?? 'Could not mark delivered.' } as const
   }
@@ -747,10 +759,10 @@ export async function adminStartFitting(requestId: string) {
   const admin = await requireStaffWithPermission('service.enquiry.manage')
   if (!requestId) return { ok: false, error: 'Request ID required.' } as const
 
-  const req = await (await getDb()).personalShoppingRequest.findUnique({
-    where: { id: requestId },
-    select: { id: true, ref: true, status: true, tier: true },
-  })
+  const req = await queryOne<{ id: string; ref: string; status: string; tier: string }>(
+    `SELECT id, ref, status, tier FROM "PersonalShoppingRequest" WHERE id = $1`,
+    [requestId],
+  )
   if (!req) return { ok: false, error: 'Request not found.' } as const
   if (req.status !== 'APPROVED' && req.status !== 'SENT') {
     return {
@@ -766,10 +778,10 @@ export async function adminStartFitting(requestId: string) {
   }
 
   try {
-    await (await getDb()).personalShoppingRequest.update({
-      where: { id: requestId },
-      data: { status: 'FULFILLING' },
-    })
+    await query(
+      `UPDATE "PersonalShoppingRequest" SET status = 'FULFILLING', "updatedAt" = NOW() WHERE id = $1`,
+      [requestId],
+    )
   } catch (e: any) {
     return { ok: false, error: e?.message ?? 'Could not start fitting.' } as const
   }
@@ -801,10 +813,10 @@ export async function adminAddFittingTime(requestId: string, minutes: number) {
     return { ok: false, error: 'Minutes must be between 1 and 600.' } as const
   }
 
-  const req = await (await getDb()).personalShoppingRequest.findUnique({
-    where: { id: requestId },
-    select: { id: true, ref: true, status: true, tier: true },
-  })
+  const req = await queryOne<{ id: string; ref: string; status: string; tier: string }>(
+    `SELECT id, ref, status, tier FROM "PersonalShoppingRequest" WHERE id = $1`,
+    [requestId],
+  )
   if (!req) return { ok: false, error: 'Request not found.' } as const
   if (req.status !== 'FULFILLING') {
     return {
@@ -820,10 +832,12 @@ export async function adminAddFittingTime(requestId: string, minutes: number) {
   }
 
   try {
-    await (await getDb()).personalShoppingRequest.update({
-      where: { id: requestId },
-      data: { fittingElapsedMinutes: { increment: Math.round(minutes) } },
-    })
+    await query(
+      `UPDATE "PersonalShoppingRequest"
+       SET "fittingElapsedMinutes" = "fittingElapsedMinutes" + $1, "updatedAt" = NOW()
+       WHERE id = $2`,
+      [Math.round(minutes), requestId],
+    )
   } catch (e: any) {
     return { ok: false, error: e?.message ?? 'Could not add fitting time.' } as const
   }
@@ -843,10 +857,10 @@ export async function adminSendFittingPaymentLink(requestId: string) {
   const admin = await requireStaffWithPermission('service.enquiry.manage')
   if (!requestId) return { ok: false, error: 'Request ID required.' } as const
 
-  const req = await (await getDb()).personalShoppingRequest.findUnique({
-    where: { id: requestId },
-    select: { id: true, ref: true, status: true, tier: true },
-  })
+  const req = await queryOne<{ id: string; ref: string; status: string; tier: string }>(
+    `SELECT id, ref, status, tier FROM "PersonalShoppingRequest" WHERE id = $1`,
+    [requestId],
+  )
   if (!req) return { ok: false, error: 'Request not found.' } as const
   if (req.status !== 'FULFILLING') {
     return {
@@ -859,10 +873,10 @@ export async function adminSendFittingPaymentLink(requestId: string) {
     await computeFittingTotal(requestId)
 
   try {
-    await (await getDb()).personalShoppingRequest.update({
-      where: { id: requestId },
-      data: { paymentMethod: 'link' },
-    })
+    await query(
+      `UPDATE "PersonalShoppingRequest" SET "paymentMethod" = 'link', "updatedAt" = NOW() WHERE id = $1`,
+      [requestId],
+    )
   } catch (e: any) {
     return { ok: false, error: e?.message ?? 'Could not send fitting payment link.' } as const
   }
@@ -893,10 +907,10 @@ export async function adminCompleteFitting(requestId: string) {
   const admin = await requireStaffWithPermission('service.enquiry.manage')
   if (!requestId) return { ok: false, error: 'Request ID required.' } as const
 
-  const req = await (await getDb()).personalShoppingRequest.findUnique({
-    where: { id: requestId },
-    select: { id: true, ref: true, status: true, paymentMethod: true },
-  })
+  const req = await queryOne<{ id: string; ref: string; status: string; paymentMethod: string | null }>(
+    `SELECT id, ref, status, "paymentMethod" FROM "PersonalShoppingRequest" WHERE id = $1`,
+    [requestId],
+  )
   if (!req) return { ok: false, error: 'Request not found.' } as const
   if (req.status !== 'FULFILLING') {
     return {
@@ -914,10 +928,10 @@ export async function adminCompleteFitting(requestId: string) {
   }
 
   try {
-    await (await getDb()).personalShoppingRequest.update({
-      where: { id: requestId },
-      data: { status: 'DONE' },
-    })
+    await query(
+      `UPDATE "PersonalShoppingRequest" SET status = 'DONE', "updatedAt" = NOW() WHERE id = $1`,
+      [requestId],
+    )
   } catch (e: any) {
     return { ok: false, error: e?.message ?? 'Could not complete fitting.' } as const
   }
@@ -976,16 +990,16 @@ export async function adminApplyPSDiscount(
   }
   const d = parsed.data
 
-  const req = await (await getDb()).personalShoppingRequest.findUnique({
-    where: { id: requestId },
-    select: {
-      id: true,
-      ref: true,
-      status: true,
-      sourcingFeePaid: true,
-      discountAmount: true,
-    },
-  })
+  const req = await queryOne<{
+    id: string
+    ref: string
+    status: string
+    sourcingFeePaid: number
+    discountAmount: number
+  }>(
+    `SELECT id, ref, status, "sourcingFeePaid", "discountAmount" FROM "PersonalShoppingRequest" WHERE id = $1`,
+    [requestId],
+  )
   if (!req) return { ok: false, error: 'Request not found.' } as const
   if (req.status === 'DONE' || req.status === 'CANCELLED') {
     return {
@@ -996,7 +1010,7 @@ export async function adminApplyPSDiscount(
 
   // Pre-discount original fee (so repeated discounts compound from the
   // full fee, not the already-discounted price).
-  const originalFee = req.sourcingFeePaid + req.discountAmount
+  const originalFee = num(req.sourcingFeePaid) + num(req.discountAmount)
   if (originalFee <= 0) {
     return {
       ok: false,
@@ -1026,7 +1040,7 @@ export async function adminApplyPSDiscount(
     labelSuffix = 'free sourcing'
   } else {
     // CUSTOM
-    if (d.value >= req.sourcingFeePaid) {
+    if (d.value >= num(req.sourcingFeePaid)) {
       return {
         ok: false,
         error: 'A custom price must be below what the customer has paid.',
@@ -1037,26 +1051,24 @@ export async function adminApplyPSDiscount(
   }
 
   // New fee must be strictly less than what's already been paid.
-  if (newFee >= req.sourcingFeePaid) {
+  if (newFee >= num(req.sourcingFeePaid)) {
     return {
       ok: false,
-      error: `The new fee (₦${newFee.toLocaleString()}) must be less than what was paid (₦${req.sourcingFeePaid.toLocaleString()}).`,
+      error: `The new fee (₦${newFee.toLocaleString()}) must be less than what was paid (₦${num(req.sourcingFeePaid).toLocaleString()}).`,
     } as const
   }
 
-  const refundAmount = Math.max(0, req.sourcingFeePaid - newFee)
+  const refundAmount = Math.max(0, num(req.sourcingFeePaid) - newFee)
   const newDiscountAmount = originalFee - newFee
   const label = `Staff discount: ${d.reason} (${labelSuffix})`
 
   try {
-    await (await getDb()).personalShoppingRequest.update({
-      where: { id: requestId },
-      data: {
-        sourcingFeePaid: newFee,
-        discountLabel: label,
-        discountAmount: newDiscountAmount,
-      },
-    })
+    await query(
+      `UPDATE "PersonalShoppingRequest"
+       SET "sourcingFeePaid" = $1, "discountLabel" = $2, "discountAmount" = $3, "updatedAt" = NOW()
+       WHERE id = $4`,
+      [newFee, label, newDiscountAmount, requestId],
+    )
   } catch (e: any) {
     return { ok: false, error: e?.message ?? 'Could not apply discount.' } as const
   }
@@ -1107,24 +1119,24 @@ export async function adminSavePSFees(input: z.infer<typeof psFeesSchema>) {
   }
 
   try {
-    await (await getDb()).pSServiceSetting.upsert({
-      where: { id: 'singleton' },
-      create: {
-        id: 'singleton',
-        deliveredFee: parsed.data.deliveredFee,
-        inPersonFittingFee: parsed.data.inPersonFittingFee,
-        includedMinutes: parsed.data.includedMinutes,
-        extraBlockMinutes: parsed.data.extraBlockMinutes,
-        extraBlockFee: parsed.data.extraBlockFee,
-      },
-      update: {
-        deliveredFee: parsed.data.deliveredFee,
-        inPersonFittingFee: parsed.data.inPersonFittingFee,
-        includedMinutes: parsed.data.includedMinutes,
-        extraBlockMinutes: parsed.data.extraBlockMinutes,
-        extraBlockFee: parsed.data.extraBlockFee,
-      },
-    })
+    await query(
+      `INSERT INTO "PSServiceSetting" (id, "deliveredFee", "inPersonFittingFee", "includedMinutes", "extraBlockMinutes", "extraBlockFee", "updatedAt")
+       VALUES ('singleton', $1, $2, $3, $4, $5, NOW())
+       ON CONFLICT (id) DO UPDATE SET
+         "deliveredFee" = EXCLUDED."deliveredFee",
+         "inPersonFittingFee" = EXCLUDED."inPersonFittingFee",
+         "includedMinutes" = EXCLUDED."includedMinutes",
+         "extraBlockMinutes" = EXCLUDED."extraBlockMinutes",
+         "extraBlockFee" = EXCLUDED."extraBlockFee",
+         "updatedAt" = NOW()`,
+      [
+        parsed.data.deliveredFee,
+        parsed.data.inPersonFittingFee,
+        parsed.data.includedMinutes,
+        parsed.data.extraBlockMinutes,
+        parsed.data.extraBlockFee,
+      ],
+    )
   } catch (e: any) {
     return { ok: false, error: e?.message ?? 'Could not save fees.' } as const
   }
@@ -1154,11 +1166,12 @@ export async function adminSaveDeliveryZones(
 
   try {
     for (const zItem of parsed.data) {
-      await (await getDb()).pSDeliveryZone.upsert({
-        where: { zone: zItem.zone.trim() },
-        create: { zone: zItem.zone.trim(), fee: zItem.fee },
-        update: { fee: zItem.fee },
-      })
+      await query(
+        `INSERT INTO "PSDeliveryZone" (id, zone, fee, "createdAt")
+         VALUES ($1, $2, $3, NOW())
+         ON CONFLICT (zone) DO UPDATE SET fee = EXCLUDED.fee`,
+        [crypto.randomUUID(), zItem.zone.trim(), zItem.fee],
+      )
     }
   } catch (e: any) {
     return {
@@ -1211,24 +1224,27 @@ export async function adminCreatePSPromoCode(
     }
   }
 
-  const existing = await (await getDb()).pSPromoCode.findUnique({
-    where: { code: parsed.data.code },
-  })
+  const existing = await queryOne<{ id: string }>(
+    `SELECT id FROM "PSPromoCode" WHERE code = $1`,
+    [parsed.data.code],
+  )
   if (existing) {
     return { ok: false, error: 'That code already exists.' } as const
   }
 
   try {
-    await (await getDb()).pSPromoCode.create({
-      data: {
-        code: parsed.data.code,
-        type: parsed.data.type,
-        value: parsed.data.type === 'FREE' ? 100 : parsed.data.value,
-        service: parsed.data.service,
+    await query(
+      `INSERT INTO "PSPromoCode" (id, code, type, value, service, "expiresAt", active, "timesUsed", "createdAt", "updatedAt")
+       VALUES ($1, $2, $3, $4, $5, $6, true, 0, NOW(), NOW())`,
+      [
+        crypto.randomUUID(),
+        parsed.data.code,
+        parsed.data.type,
+        parsed.data.type === 'FREE' ? 100 : parsed.data.value,
+        parsed.data.service,
         expiresAt,
-        active: true,
-      },
-    })
+      ],
+    )
   } catch (e: any) {
     return { ok: false, error: e?.message ?? 'Could not create promo code.' } as const
   }
@@ -1241,14 +1257,17 @@ export async function adminTogglePSPromoCode(codeId: string) {
   await requireStaffWithPermission('service.enquiry.manage')
   if (!codeId) return { ok: false, error: 'Code ID required.' } as const
 
-  const code = await (await getDb()).pSPromoCode.findUnique({ where: { id: codeId } })
+  const code = await queryOne<{ active: boolean }>(
+    `SELECT active FROM "PSPromoCode" WHERE id = $1`,
+    [codeId],
+  )
   if (!code) return { ok: false, error: 'Code not found.' } as const
 
   try {
-    await (await getDb()).pSPromoCode.update({
-      where: { id: codeId },
-      data: { active: !code.active },
-    })
+    await query(
+      `UPDATE "PSPromoCode" SET active = $1, "updatedAt" = NOW() WHERE id = $2`,
+      [!code.active, codeId],
+    )
   } catch (e: any) {
     return { ok: false, error: e?.message ?? 'Could not toggle code.' } as const
   }

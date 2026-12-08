@@ -1,5 +1,5 @@
 'use server'
-import { getDb } from '@/lib/db-lazy'
+import { query, queryOne, num } from '@/lib/db-pg'
 
 /**
  * Sales & Campaign Management — Server Actions.
@@ -21,9 +21,11 @@ import { invalidateSaleCache, effectiveStatus } from '@/lib/pricing'
 
 async function logSaleEvent(saleId: string, text: string, actorId?: string) {
   try {
-    await (await getDb()).saleEvent.create({
-      data: { saleId, text, actorId },
-    })
+    await query(
+      `INSERT INTO "SaleEvent" (id, "saleId", text, "actorId", "createdAt")
+       VALUES ($1, $2, $3, $4, NOW())`,
+      [crypto.randomUUID(), saleId, text, actorId ?? null],
+    )
   } catch (e: any) {
     console.error('[sale] could not write event:', e?.message)
   }
@@ -45,23 +47,35 @@ export async function createSaleAction(input: {
 
   if (!input.name.trim()) return { ok: false, error: 'Campaign name is required.' }
 
-  const sale = await (await getDb()).sale.create({
-    data: {
-      name: input.name,
-      kind: input.kind,
-      status: 'DRAFT',
-      startsAt: new Date(input.startsAt),
-      endsAt: input.endsAt ? new Date(input.endsAt) : input.kind === 'CLEARANCE' ? null : new Date(input.endsAt || input.startsAt),
-      headline: input.headline || null,
-      subheadline: input.subheadline || null,
-      announcement: input.announcement || null,
-      createdById: user.id,
-    },
-  })
+  const id = crypto.randomUUID()
+  const startsAt = new Date(input.startsAt)
+  const endsAt = input.endsAt
+    ? new Date(input.endsAt)
+    : input.kind === 'CLEARANCE'
+      ? null
+      : new Date(input.endsAt || input.startsAt)
 
-  await logSaleEvent(sale.id, `Campaign created as ${input.kind}`, user.id)
+  await query(
+    `INSERT INTO "Sale"
+       (id, name, kind, status, "startsAt", "endsAt", headline, subheadline, announcement, "createdById", "createdAt", "updatedAt")
+     VALUES
+       ($1, $2, $3, 'DRAFT', $4, $5, $6, $7, $8, $9, NOW(), NOW())`,
+    [
+      id,
+      input.name,
+      input.kind,
+      startsAt,
+      endsAt,
+      input.headline || null,
+      input.subheadline || null,
+      input.announcement || null,
+      user.id,
+    ],
+  )
+
+  await logSaleEvent(id, `Campaign created as ${input.kind}`, user.id)
   revalidatePath('/admin/sales')
-  return { ok: true, id: sale.id }
+  return { ok: true, id }
 }
 
 // ─── Save draft (step 1-4 data) ─────────────────────────────────────────────
@@ -86,36 +100,58 @@ export async function saveSaleDraftAction(input: {
   const user = await getCurrentStaffUser()
   if (!user) redirect('/admin/login')
 
-  const existing = await (await getDb()).sale.findUnique({ where: { id: input.saleId } })
+  const existing = await queryOne<{ status: string; revision: number }>(
+    `SELECT status, revision FROM "Sale" WHERE id = $1`,
+    [input.saleId],
+  )
   if (!existing) return { ok: false, error: 'Campaign not found.' }
   if (existing.status !== 'DRAFT' && existing.status !== 'PENDING') {
     return { ok: false, error: 'Only draft or pending campaigns can be edited.' }
   }
 
   // Optimistic concurrency check
-  if (existing.revision !== input.revision) {
+  if (num(existing.revision) !== input.revision) {
     return { ok: false, error: 'Another user has saved a newer version. Please reload.' }
   }
 
-  await (await getDb()).sale.update({
-    where: { id: input.saleId },
-    data: {
-      name: input.name,
-      kind: input.kind,
-      startsAt: new Date(input.startsAt),
-      endsAt: input.kind === 'CLEARANCE' ? null : (input.endsAt ? new Date(input.endsAt) : null),
-      headline: input.headline || null,
-      subheadline: input.subheadline || null,
-      announcement: input.announcement || null,
-      home: input.home,
-      countdown: input.countdown,
-      allowFlawOnHome: input.allowFlawOnHome,
-      bundleSavingOnSale: input.bundleSavingOnSale,
-      blockPromoCodes: input.blockPromoCodes,
-      pins: input.pins ? JSON.stringify(input.pins) : null,
-      revision: { increment: 1 },
-    },
-  })
+  const endsAt =
+    input.kind === 'CLEARANCE' ? null : input.endsAt ? new Date(input.endsAt) : null
+
+  await query(
+    `UPDATE "Sale"
+       SET name = $1,
+           kind = $2,
+           "startsAt" = $3,
+           "endsAt" = $4,
+           headline = $5,
+           subheadline = $6,
+           announcement = $7,
+           home = $8,
+           countdown = $9,
+           "allowFlawOnHome" = $10,
+           "bundleSavingOnSale" = $11,
+           "blockPromoCodes" = $12,
+           pins = $13,
+           revision = revision + 1,
+           "updatedAt" = NOW()
+     WHERE id = $14`,
+    [
+      input.name,
+      input.kind,
+      new Date(input.startsAt),
+      endsAt,
+      input.headline || null,
+      input.subheadline || null,
+      input.announcement || null,
+      input.home,
+      input.countdown,
+      input.allowFlawOnHome,
+      input.bundleSavingOnSale,
+      input.blockPromoCodes,
+      input.pins ? JSON.stringify(input.pins) : null,
+      input.saleId,
+    ],
+  )
 
   await logSaleEvent(input.saleId, `Draft saved by ${user.name || user.email}`, user.id)
   invalidateSaleCache()
@@ -139,7 +175,10 @@ export async function saveSaleItemsAction(input: {
   const user = await getCurrentStaffUser()
   if (!user) redirect('/admin/login')
 
-  const sale = await (await getDb()).sale.findUnique({ where: { id: input.saleId } })
+  const sale = await queryOne<{ status: string }>(
+    `SELECT status FROM "Sale" WHERE id = $1`,
+    [input.saleId],
+  )
   if (!sale) return { ok: false, error: 'Campaign not found.' }
   if (sale.status !== 'DRAFT' && sale.status !== 'PENDING') {
     return { ok: false, error: 'Products can only be added to draft or pending campaigns.' }
@@ -147,33 +186,40 @@ export async function saveSaleItemsAction(input: {
 
   // Delete existing items not in the new list
   const productIds = input.items.map((i) => i.productId)
-  await (await getDb()).saleItem.deleteMany({
-    where: { saleId: input.saleId, productId: { notIn: productIds } },
-  })
+  if (productIds.length === 0) {
+    await query(`DELETE FROM "SaleItem" WHERE "saleId" = $1`, [input.saleId])
+  } else {
+    const placeholders = productIds.map((_, i) => `$${i + 2}`).join(', ')
+    await query(
+      `DELETE FROM "SaleItem" WHERE "saleId" = $1 AND "productId" NOT IN (${placeholders})`,
+      [input.saleId, ...productIds],
+    )
+  }
 
-  // Upsert each item
+  // Upsert each item (INSERT ... ON CONFLICT replaces Prisma's upsert).
   for (const item of input.items) {
-    await (await getDb()).saleItem.upsert({
-      where: {
-        saleId_productId: { saleId: input.saleId, productId: item.productId },
-      },
-      create: {
-        saleId: input.saleId,
-        productId: item.productId,
-        pct: item.pct ?? null,
-        reasonId: item.reasonId ?? null,
-        reason: item.reasonLabel ?? null,
-        note: item.note ?? null,
-        flawPhotoUrl: item.flawPhotoUrl ?? null,
-      },
-      update: {
-        pct: item.pct ?? null,
-        reasonId: item.reasonId ?? null,
-        reason: item.reasonLabel ?? null,
-        note: item.note ?? null,
-        flawPhotoUrl: item.flawPhotoUrl ?? null,
-      },
-    })
+    await query(
+      `INSERT INTO "SaleItem"
+         (id, "saleId", "productId", pct, "reasonId", reason, note, "flawPhotoUrl")
+       VALUES
+         ($1, $2, $3, $4, $5, $6, $7, $8)
+       ON CONFLICT ("saleId", "productId") DO UPDATE SET
+         pct = EXCLUDED.pct,
+         "reasonId" = EXCLUDED."reasonId",
+         reason = EXCLUDED.reason,
+         note = EXCLUDED.note,
+         "flawPhotoUrl" = EXCLUDED."flawPhotoUrl"`,
+      [
+        crypto.randomUUID(),
+        input.saleId,
+        item.productId,
+        item.pct ?? null,
+        item.reasonId ?? null,
+        item.reasonLabel ?? null,
+        item.note ?? null,
+        item.flawPhotoUrl ?? null,
+      ],
+    )
   }
 
   await logSaleEvent(input.saleId, `Products updated: ${input.items.length} items`, user.id)
@@ -188,13 +234,25 @@ export async function submitSaleAction(saleId: string): Promise<{ ok: true } | {
   const user = await getCurrentStaffUser()
   if (!user) redirect('/admin/login')
 
-  const sale = await (await getDb()).sale.findUnique({ where: { id: saleId }, include: { items: true } })
+  const sale = await queryOne<{ status: string; headline: string | null }>(
+    `SELECT status, headline FROM "Sale" WHERE id = $1`,
+    [saleId],
+  )
   if (!sale) return { ok: false, error: 'Campaign not found.' }
   if (sale.status !== 'DRAFT') return { ok: false, error: 'Only draft campaigns can be submitted.' }
-  if (sale.items.length === 0) return { ok: false, error: 'At least one product is required.' }
+
+  // items.length === 0 → no rows. A cheaper existence check than a full include.
+  const anyItem = await queryOne<{ id: string }>(
+    `SELECT id FROM "SaleItem" WHERE "saleId" = $1 LIMIT 1`,
+    [saleId],
+  )
+  if (!anyItem) return { ok: false, error: 'At least one product is required.' }
   if (!sale.headline) return { ok: false, error: 'Homepage headline is required.' }
 
-  await (await getDb()).sale.update({ where: { id: saleId }, data: { status: 'PENDING' } })
+  await query(
+    `UPDATE "Sale" SET status = 'PENDING', "updatedAt" = NOW() WHERE id = $1`,
+    [saleId],
+  )
   await logSaleEvent(saleId, `Submitted for approval by ${user.name || user.email}`, user.id)
   revalidatePath('/admin/sales')
   return { ok: true }
@@ -207,7 +265,10 @@ export async function approveSaleAction(saleId: string): Promise<{ ok: true } | 
   if (!user) redirect('/admin/login')
   if (user.role !== 'ADMIN') return { ok: false, error: 'Only the owner can approve campaigns.' }
 
-  const sale = await (await getDb()).sale.findUnique({ where: { id: saleId }, include: { items: true } })
+  const sale = await queryOne<{ status: string; startsAt: Date }>(
+    `SELECT status, "startsAt" FROM "Sale" WHERE id = $1`,
+    [saleId],
+  )
   if (!sale) return { ok: false, error: 'Campaign not found.' }
   if (sale.status !== 'PENDING') return { ok: false, error: 'Only pending campaigns can be approved.' }
 
@@ -215,7 +276,10 @@ export async function approveSaleAction(saleId: string): Promise<{ ok: true } | 
   const isLive = sale.startsAt <= now
   const newStatus = isLive ? 'LIVE' : 'SCHEDULED'
 
-  await (await getDb()).sale.update({ where: { id: saleId }, data: { status: newStatus } })
+  await query(
+    `UPDATE "Sale" SET status = $2, "updatedAt" = NOW() WHERE id = $1`,
+    [saleId, newStatus],
+  )
   await logSaleEvent(saleId, `Approved by ${user.name || user.email} → ${newStatus}`, user.id)
   invalidateSaleCache()
   revalidatePath('/admin/sales')
@@ -232,7 +296,10 @@ export async function sendBackSaleAction(saleId: string, note: string): Promise<
 
   if (!note.trim()) return { ok: false, error: 'A note explaining why is required.' }
 
-  await (await getDb()).sale.update({ where: { id: saleId }, data: { status: 'DRAFT', sentBackNote: note } })
+  await query(
+    `UPDATE "Sale" SET status = 'DRAFT', "sentBackNote" = $2, "updatedAt" = NOW() WHERE id = $1`,
+    [saleId, note],
+  )
   await logSaleEvent(saleId, `Sent back by ${user.name || user.email}: ${note}`, user.id)
   revalidatePath('/admin/sales')
   return { ok: true }
@@ -245,10 +312,13 @@ export async function endSaleAction(saleId: string): Promise<{ ok: true } | { ok
   if (!user) redirect('/admin/login')
   if (user.role !== 'ADMIN') return { ok: false, error: 'Only the owner can end campaigns.' }
 
-  const sale = await (await getDb()).sale.findUnique({ where: { id: saleId } })
+  const sale = await queryOne<{ id: string }>(`SELECT id FROM "Sale" WHERE id = $1`, [saleId])
   if (!sale) return { ok: false, error: 'Campaign not found.' }
 
-  await (await getDb()).sale.update({ where: { id: saleId }, data: { status: 'ENDED', endedAt: new Date() } })
+  await query(
+    `UPDATE "Sale" SET status = 'ENDED', "endedAt" = NOW(), "updatedAt" = NOW() WHERE id = $1`,
+    [saleId],
+  )
   await logSaleEvent(saleId, `Ended manually by ${user.name || user.email}`, user.id)
   invalidateSaleCache()
   revalidatePath('/admin/sales')
@@ -263,7 +333,10 @@ export async function extendSaleAction(saleId: string, newEndsAt: string): Promi
   if (!user) redirect('/admin/login')
   if (user.role !== 'ADMIN') return { ok: false, error: 'Only the owner can extend campaigns.' }
 
-  const sale = await (await getDb()).sale.findUnique({ where: { id: saleId } })
+  const sale = await queryOne<{ status: string; endsAt: Date | null }>(
+    `SELECT status, "endsAt" FROM "Sale" WHERE id = $1`,
+    [saleId],
+  )
   if (!sale) return { ok: false, error: 'Campaign not found.' }
   if (sale.status !== 'LIVE') return { ok: false, error: 'Only live campaigns can be extended.' }
   if (!sale.endsAt) return { ok: false, error: 'Clearance campaigns have no end date to extend.' }
@@ -271,7 +344,10 @@ export async function extendSaleAction(saleId: string, newEndsAt: string): Promi
   const newEnd = new Date(newEndsAt)
   if (newEnd <= sale.endsAt) return { ok: false, error: 'New end date must be later than current.' }
 
-  await (await getDb()).sale.update({ where: { id: saleId }, data: { endsAt: newEnd } })
+  await query(
+    `UPDATE "Sale" SET "endsAt" = $2, "updatedAt" = NOW() WHERE id = $1`,
+    [saleId, newEnd],
+  )
   await logSaleEvent(saleId, `Extended to ${newEnd.toISOString()} by ${user.name || user.email}`, user.id)
   invalidateSaleCache()
   revalidatePath('/admin/sales')
@@ -285,10 +361,19 @@ export async function removeSaleItemAction(saleId: string, productId: string): P
   if (!user) redirect('/admin/login')
   if (user.role !== 'ADMIN') return { ok: false, error: 'Only the owner can remove products from live campaigns.' }
 
-  const count = await (await getDb()).saleItem.count({ where: { saleId } })
-  if (count <= 1) return { ok: false, error: 'Cannot remove the last product. End the campaign instead.' }
+  // COUNT(*) returns BIGINT → pg hands it back as a string; num() normalises it.
+  const countRow = await queryOne<{ count: string }>(
+    `SELECT COUNT(*) AS count FROM "SaleItem" WHERE "saleId" = $1`,
+    [saleId],
+  )
+  if (num(countRow?.count) <= 1) {
+    return { ok: false, error: 'Cannot remove the last product. End the campaign instead.' }
+  }
 
-  await (await getDb()).saleItem.delete({ where: { saleId_productId: { saleId, productId } } })
+  await query(
+    `DELETE FROM "SaleItem" WHERE "saleId" = $1 AND "productId" = $2`,
+    [saleId, productId],
+  )
   await logSaleEvent(saleId, `Product removed by ${user.name || user.email}`, user.id)
   invalidateSaleCache()
   revalidatePath('/admin/sales')
@@ -302,11 +387,15 @@ export async function deleteSaleAction(saleId: string): Promise<{ ok: true } | {
   const user = await getCurrentStaffUser()
   if (!user) redirect('/admin/login')
 
-  const sale = await (await getDb()).sale.findUnique({ where: { id: saleId } })
+  const sale = await queryOne<{ status: string }>(
+    `SELECT status FROM "Sale" WHERE id = $1`,
+    [saleId],
+  )
   if (!sale) return { ok: false, error: 'Campaign not found.' }
   if (sale.status !== 'DRAFT') return { ok: false, error: 'Only draft campaigns can be deleted.' }
 
-  await (await getDb()).sale.delete({ where: { id: saleId } })
+  // FK onDelete: Cascade on SaleItem and SaleEvent cleans up child rows.
+  await query(`DELETE FROM "Sale" WHERE id = $1`, [saleId])
   revalidatePath('/admin/sales')
   return { ok: true }
 }
@@ -314,9 +403,42 @@ export async function deleteSaleAction(saleId: string): Promise<{ ok: true } | {
 // ─── Get deal settings ────────────────────────────────────────────────────────
 
 export async function getDealSettings() {
-  const existing = await (await getDb()).dealSettings.findFirst()
-  if (existing) return existing
-  return (await getDb()).dealSettings.create({ data: {} })
+  const existing = await queryOne<any>(`SELECT * FROM "DealSettings" LIMIT 1`)
+  if (existing) {
+    return {
+      id: existing.id,
+      roundTo: num(existing.roundTo),
+      minPercent: num(existing.minPercent),
+      maxPercent: num(existing.maxPercent),
+      ownerOnlyAbove: num(existing.ownerOnlyAbove),
+      homeMinItems: num(existing.homeMinItems),
+      homeMaxCards: num(existing.homeMaxCards),
+      countdownHours: num(existing.countdownHours),
+      urgentHours: num(existing.urgentHours),
+      updatedAt: existing.updatedAt,
+    }
+  }
+  // Seed the singleton row with the schema's default values.
+  const created = await queryOne<any>(
+    `INSERT INTO "DealSettings"
+       (id, "roundTo", "minPercent", "maxPercent", "ownerOnlyAbove", "homeMinItems", "homeMaxCards", "countdownHours", "urgentHours", "updatedAt")
+     VALUES
+       ($1, 50, 5, 70, 50, 3, 4, 72, 24, NOW())
+     RETURNING *`,
+    [crypto.randomUUID()],
+  )
+  return {
+    id: created?.id,
+    roundTo: num(created?.roundTo),
+    minPercent: num(created?.minPercent),
+    maxPercent: num(created?.maxPercent),
+    ownerOnlyAbove: num(created?.ownerOnlyAbove),
+    homeMinItems: num(created?.homeMinItems),
+    homeMaxCards: num(created?.homeMaxCards),
+    countdownHours: num(created?.countdownHours),
+    urgentHours: num(created?.urgentHours),
+    updatedAt: created?.updatedAt,
+  }
 }
 
 // ─── Update deal settings (owner only) ──────────────────────────────────────────
@@ -335,11 +457,51 @@ export async function updateDealSettingsAction(input: {
   if (!user) redirect('/admin/login')
   if (user.role !== 'ADMIN') return { ok: false, error: 'Only the owner can edit deal settings.' }
 
-  const existing = await (await getDb()).dealSettings.findFirst()
+  const existing = await queryOne<{ id: string }>(`SELECT id FROM "DealSettings" LIMIT 1`)
+
   if (existing) {
-    await (await getDb()).dealSettings.update({ where: { id: existing.id }, data: input })
+    await query(
+      `UPDATE "DealSettings"
+         SET "roundTo" = $1,
+             "minPercent" = $2,
+             "maxPercent" = $3,
+             "ownerOnlyAbove" = $4,
+             "homeMinItems" = $5,
+             "homeMaxCards" = $6,
+             "countdownHours" = $7,
+             "urgentHours" = $8,
+             "updatedAt" = NOW()
+       WHERE id = $9`,
+      [
+        input.roundTo,
+        input.minPercent,
+        input.maxPercent,
+        input.ownerOnlyAbove,
+        input.homeMinItems,
+        input.homeMaxCards,
+        input.countdownHours,
+        input.urgentHours,
+        existing.id,
+      ],
+    )
   } else {
-    await (await getDb()).dealSettings.create({ data: input })
+    await query(
+      `INSERT INTO "DealSettings"
+         (id, "roundTo", "minPercent", "maxPercent", "ownerOnlyAbove", "homeMinItems", "homeMaxCards", "countdownHours", "urgentHours", "updatedAt")
+       VALUES
+         ($1, $2, $3, $4, $5, $6, $7, $8, $9, NOW())`,
+      [
+        crypto.randomUUID(),
+        input.roundTo,
+        input.minPercent,
+        input.maxPercent,
+        input.ownerOnlyAbove,
+        input.homeMinItems,
+        input.homeMaxCards,
+        input.countdownHours,
+        input.urgentHours,
+      ],
+    )
   }
 
   invalidateSaleCache()
@@ -350,8 +512,8 @@ export async function updateDealSettingsAction(input: {
 // ─── Seed default deal reasons ─────────────────────────────────────────────────
 
 export async function seedDealReasons() {
-  const count = await (await getDb()).dealReason.count()
-  if (count > 0) return
+  const countRow = await queryOne<{ count: string }>(`SELECT COUNT(*) AS count FROM "DealReason"`)
+  if (num(countRow?.count) > 0) return
 
   const reasons = [
     { label: 'Old Stock', type: 'INFO' as const, returnRule: 'STANDARD' as const, defaultText: 'This piece is from a previous season.' },
@@ -362,6 +524,12 @@ export async function seedDealReasons() {
   ]
 
   for (const r of reasons) {
-    await (await getDb()).dealReason.create({ data: r })
+    await query(
+      `INSERT INTO "DealReason"
+         (id, label, type, "returnRule", "defaultText", active, "createdAt", "updatedAt")
+       VALUES
+         ($1, $2, $3, $4, $5, true, NOW(), NOW())`,
+      [crypto.randomUUID(), r.label, r.type, r.returnRule, r.defaultText],
+    )
   }
 }
