@@ -1,5 +1,5 @@
 'use server'
-import { getDb } from '@/lib/db-lazy'
+import { query, queryOne } from '@/lib/db-pg'
 
 import { revalidatePath } from 'next/cache'
 import { requireStaffWithPermission } from '@/lib/permissions'
@@ -21,25 +21,24 @@ import { auditLog } from '@/lib/audit'
 export async function adminCreateOrderNote(orderId: string, body: string, pinned: boolean = false) {
   const user = await requireStaffWithPermission('order.update_status')
   try {
-    const note = await (await getDb()).orderNote.create({
-      data: {
-        orderId,
-        authorId: user.id,
-        body,
-        pinned,
-      },
-    })
+    const newId = crypto.randomUUID()
+    const note = await queryOne<{ id: string }>(
+      `INSERT INTO "OrderNote" (id, "orderId", "authorId", body, pinned, "createdAt", "updatedAt")
+       VALUES ($1, $2, $3, $4, $5, NOW(), NOW())
+       RETURNING id`,
+      [newId, orderId, user.id, body, pinned],
+    )
 
-    const order = await (await getDb()).order.findUnique({
-      where: { id: orderId },
-      select: { orderNumber: true },
-    })
+    const order = await queryOne<{ orderNumber: string }>(
+      `SELECT "orderNumber" FROM "Order" WHERE id = $1`,
+      [orderId],
+    )
 
     await auditLog({
       actorId: user.id,
       action: 'order.note',
       entityType: 'OrderNote',
-      entityId: note.id,
+      entityId: note!.id,
       after: { orderId, body: body.slice(0, 80), pinned },
       description: `Added note to order ${order?.orderNumber ?? orderId}`,
     })
@@ -48,7 +47,7 @@ export async function adminCreateOrderNote(orderId: string, body: string, pinned
     revalidatePath('/admin/orders/console')
     revalidatePath(`/admin/orders/${orderId}`)
     revalidatePath(`/admin/orders/console/${orderId}`)
-    return { ok: true, id: note.id }
+    return { ok: true, id: note!.id }
   } catch (e: any) {
     return { ok: false, error: e?.message }
   }
@@ -60,9 +59,12 @@ export async function adminCreateOrderNote(orderId: string, body: string, pinned
 export async function adminDeleteOrderNote(id: string) {
   await requireStaffWithPermission('order.update_status')
   try {
-    const note = await (await getDb()).orderNote.findUnique({ where: { id } })
+    const note = await queryOne<{ orderId: string; authorId: string }>(
+      `SELECT "orderId", "authorId" FROM "OrderNote" WHERE id = $1`,
+      [id],
+    )
     if (!note) return { ok: false, error: 'Note not found' }
-    await (await getDb()).orderNote.delete({ where: { id } })
+    await query(`DELETE FROM "OrderNote" WHERE id = $1`, [id])
 
     await auditLog({
       actorId: note.authorId,

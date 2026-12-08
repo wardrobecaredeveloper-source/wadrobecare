@@ -1,4 +1,4 @@
-import { getDb } from '@/lib/db-lazy'
+import { query } from '@/lib/db-pg'
 /**
  * Audit log helper.
  *
@@ -43,19 +43,23 @@ export async function auditLog(input: AuditLogInput) {
       null
     const userAgent = h.get('user-agent') || null
 
-    await (await getDb()).auditLog.create({
-      data: {
-        actorId: input.actorId,
-        action: input.action,
-        entityType: input.entityType,
-        entityId: input.entityId ?? null,
-        before: input.before ? safeStringify(input.before) : null,
-        after: input.after ? safeStringify(input.after) : null,
-        description: input.description,
+    const auditId = crypto.randomUUID()
+    await query(
+      `INSERT INTO "AuditLog" (id, "actorId", action, "entityType", "entityId", before, after, description, ip, "userAgent", "createdAt")
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW())`,
+      [
+        auditId,
+        input.actorId,
+        input.action,
+        input.entityType,
+        input.entityId ?? null,
+        input.before ? safeStringify(input.before) : null,
+        input.after ? safeStringify(input.after) : null,
+        input.description,
         ip,
         userAgent,
-      },
-    })
+      ],
+    )
   } catch (err) {
     // Audit log failure must never break the main operation
     console.error('[auditLog] failed to write audit entry:', err)

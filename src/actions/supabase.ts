@@ -1,5 +1,5 @@
 'use server'
-import { getDb } from '@/lib/db-lazy'
+import { query, queryOne } from '@/lib/db-pg'
 
 import { revalidatePath } from 'next/cache'
 import { getSession } from '@/lib/session'
@@ -125,15 +125,18 @@ export async function adminRestoreProduct(productId: string): Promise<{ ok: bool
     return { ok: false, error: 'Unauthorized' }
   }
   try {
-    const product = await (await getDb()).product.findUnique({ where: { id: productId }, select: { name: true, status: true } })
+    const product = await queryOne<{ name: string; status: string }>(
+      `SELECT name, status FROM "Product" WHERE id = $1`,
+      [productId],
+    )
     if (!product) return { ok: false, error: 'Product not found' }
     if (product.status !== 'ARCHIVED') {
       return { ok: false, error: `Product is not in Trash (current status: ${product.status})` }
     }
-    await (await getDb()).product.update({
-      where: { id: productId },
-      data: { status: 'ACTIVE' },
-    })
+    await query(
+      `UPDATE "Product" SET status = $1, "updatedAt" = NOW() WHERE id = $2`,
+      ['ACTIVE', productId],
+    )
     revalidatePath('/admin/products')
     revalidatePath('/shop')
     return { ok: true }
