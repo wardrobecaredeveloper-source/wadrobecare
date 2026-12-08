@@ -1,5 +1,5 @@
 'use server'
-import { getDb } from '@/lib/db-lazy'
+import { query, queryOne, num } from '@/lib/db-pg'
 
 /**
  * Consultation booking server actions.
@@ -61,17 +61,20 @@ async function writeBookingEvent(
   opts?: { actorId?: string; actorType?: string; note?: string; channel?: string },
 ) {
   try {
-    await (await getDb()).bookingEvent.create({
-      data: {
+    await query(
+      `INSERT INTO "BookingEvent" (id, "bookingId", "actorId", "actorType", "fromStatus", "toStatus", note, channel, "createdAt")
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW())`,
+      [
+        crypto.randomUUID(),
         bookingId,
-        actorId: opts?.actorId ?? null,
-        actorType: opts?.actorType ?? 'SYSTEM',
+        opts?.actorId ?? null,
+        opts?.actorType ?? 'SYSTEM',
         fromStatus,
         toStatus,
-        note: opts?.note ?? null,
-        channel: opts?.channel ?? null,
-      },
-    })
+        opts?.note ?? null,
+        opts?.channel ?? null,
+      ],
+    )
   } catch (e) {
     console.warn('[consultations] writeBookingEvent failed:', (e as Error).message)
   }
@@ -86,11 +89,12 @@ async function writeBookingEvent(
  * Falls back to 1 if no WC-CONS-* bookings exist yet.
  */
 async function nextBookingNumber(): Promise<string> {
-  const last = await (await getDb()).consultationBooking.findFirst({
-    where: { bookingNumber: { startsWith: 'WC-CONS-' } },
-    orderBy: { bookingNumber: 'desc' },
-    select: { bookingNumber: true },
-  })
+  const last = await queryOne<{ bookingNumber: string }>(
+    `SELECT "bookingNumber" FROM "ConsultationBooking"
+     WHERE "bookingNumber" LIKE 'WC-CONS-%'
+     ORDER BY "bookingNumber" DESC
+     LIMIT 1`,
+  )
   let next = 1
   if (last) {
     const m = last.bookingNumber.match(/^WC-CONS-(\d+)$/)
@@ -122,13 +126,10 @@ function dateOnly(s: string): Date {
  */
 async function reapExpiredHolds() {
   try {
-    await (await getDb()).consultationBooking.deleteMany({
-      where: {
-        status: 'HELD',
-        holdUntil: { lt: new Date() },
-        paymentReference: null,
-      },
-    })
+    await query(
+      `DELETE FROM "ConsultationBooking"
+       WHERE status = 'HELD' AND "holdUntil" < NOW() AND "paymentReference" IS NULL`,
+    )
   } catch (e) {
     // Non-fatal — keep going.
     console.warn('[consultations] reapExpiredHolds failed:', (e as Error).message)
@@ -146,16 +147,12 @@ export async function getConsultationSlotsTaken(opts?: { from?: string; to?: str
     ? dateOnly(opts.to)
     : new Date(Date.UTC(new Date().getUTCFullYear() + 1, 0, 1))
 
-  const rows = await (await getDb()).consultationBooking.findMany({
-    where: {
-      slotDate: { gte: from, lte: to },
-      // NEEDS_NEW_DATE bookings still own their slot while the
-      // customer is picking a new time — the original slot is reserved
-      // (the customer could still keep it if they push back).
-      status: { in: ['HELD', 'PAID', 'CONFIRMED', 'NEEDS_NEW_DATE', 'IN_SESSION'] },
-    },
-    select: { slotDate: true, slotTime: true },
-  })
+  const rows = await query<{ slotDate: Date; slotTime: string }>(
+    `SELECT "slotDate", "slotTime" FROM "ConsultationBooking"
+     WHERE "slotDate" >= $1 AND "slotDate" <= $2
+       AND status IN ('HELD', 'PAID', 'CONFIRMED', 'NEEDS_NEW_DATE', 'IN_SESSION')`,
+    [from, to],
+  )
 
   // Normalise to YYYY-MM-DD so the client can compare against chip keys.
   return rows.map((r) => ({
@@ -216,16 +213,13 @@ export async function holdConsultationSlot(input: z.infer<typeof holdSchema>) {
   }
 
   // Reject already-taken/active-hold on this exact slot
-  const clash = await (await getDb()).consultationBooking.findFirst({
-    where: {
-      slotDate: slotDateObj,
-      slotTime: d.slotTime,
-      // NEEDS_NEW_DATE bookings still own their original slot until
-      // the customer accepts a new one — keep them in the clash set.
-      status: { in: ['HELD', 'PAID', 'CONFIRMED', 'NEEDS_NEW_DATE', 'IN_SESSION'] },
-    },
-    select: { id: true },
-  })
+  const clash = await queryOne<{ id: string }>(
+    `SELECT id FROM "ConsultationBooking"
+     WHERE "slotDate" = $1 AND "slotTime" = $2
+       AND status IN ('HELD', 'PAID', 'CONFIRMED', 'NEEDS_NEW_DATE', 'IN_SESSION')
+     LIMIT 1`,
+    [slotDateObj, d.slotTime],
+  )
   if (clash) {
     return {
       ok: false,
@@ -248,30 +242,38 @@ export async function holdConsultationSlot(input: z.infer<typeof holdSchema>) {
     attempts++
     const bookingNumber = await nextBookingNumber()
     try {
-      const created = await (await getDb()).consultationBooking.create({
-        data: {
+      const bookingId = crypto.randomUUID()
+      await query(
+        `INSERT INTO "ConsultationBooking" (
+            id, "bookingNumber", "userId", "bookerName", "bookerPhone", "contactMethod",
+            "recipientName", "recipientRelation", "promptWhy", occasions, frustration,
+            "sessionMode", location, "slotDate", "slotTime", "amountPaid", "holdUntil", status,
+            "createdAt", "updatedAt"
+          )
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, 'HELD', NOW(), NOW())`,
+        [
+          bookingId,
           bookingNumber,
           userId,
-          bookerName: d.bookerName.trim(),
-          bookerPhone: d.bookerPhone.trim(),
-          contactMethod: d.contactMethod,
-          recipientName: d.recipientName.trim(),
-          recipientRelation: d.recipientRelation?.trim() || null,
-          promptWhy: d.promptWhy?.trim() || null,
-          occasions: d.occasions?.trim() || null,
-          frustration: d.frustration?.trim() || null,
-          sessionMode: d.sessionMode,
-          location: d.sessionMode === 'In-person' ? (d.location ?? '').trim() || null : null,
-          slotDate: slotDateObj,
-          slotTime: d.slotTime,
-          amountPaid: CONSULTATION_PRICE,
+          d.bookerName.trim(),
+          d.bookerPhone.trim(),
+          d.contactMethod,
+          d.recipientName.trim(),
+          d.recipientRelation?.trim() || null,
+          d.promptWhy?.trim() || null,
+          d.occasions?.trim() || null,
+          d.frustration?.trim() || null,
+          d.sessionMode,
+          d.sessionMode === 'In-person' ? (d.location ?? '').trim() || null : null,
+          slotDateObj,
+          d.slotTime,
+          CONSULTATION_PRICE,
           holdUntil,
-          status: 'HELD',
-        },
-      })
+        ],
+      )
 
       // Audit trail — booking created with status HELD.
-      await writeBookingEvent(created.id, null, 'HELD', {
+      await writeBookingEvent(bookingId, null, 'HELD', {
         actorId: userId ?? undefined,
         actorType: userId ? 'CUSTOMER' : 'SYSTEM',
         channel: 'WEB',
@@ -279,17 +281,25 @@ export async function holdConsultationSlot(input: z.infer<typeof holdSchema>) {
 
       return {
         ok: true,
-        bookingNumber: created.bookingNumber,
-        bookingId: created.id,
+        bookingNumber,
+        bookingId,
         holdUntil: holdUntil.toISOString(),
         holdSeconds: CONSULTATION_HOLD_SECONDS,
       } as const
     } catch (e: any) {
       // Unique constraint violation → retry with the next counter.
-      // Prisma codes: P2002 (unique constraint). We also accept the
-      // raw SQLite/sqlite-extended error message as a fallback.
+      // Prisma code: P2002 (unique constraint). Postgres SQLSTATE: 23505.
+      // We also accept the raw SQLite/sqlite-extended error message as a
+      // fallback for non-Pg environments.
       const msg = (e?.message ?? '') as string
-      if (msg.includes('unique') || msg.includes('Unique') || msg.includes('UNIQUE') || msg.includes('P2002')) {
+      const pgCode = (e as any)?.code as string | undefined
+      if (
+        pgCode === '23505' ||
+        msg.includes('unique') ||
+        msg.includes('Unique') ||
+        msg.includes('UNIQUE') ||
+        msg.includes('P2002')
+      ) {
         // wait briefly and retry
         await new Promise((r) => setTimeout(r, 50 * attempts))
         continue
@@ -313,20 +323,22 @@ export async function holdConsultationSlot(input: z.infer<typeof holdSchema>) {
 // ============================================================
 
 export async function initializeConsultationPayment(bookingNumber: string) {
-  const booking = await (await getDb()).consultationBooking.findUnique({
-    where: { bookingNumber },
-    select: {
-      id: true,
-      bookingNumber: true,
-      bookerName: true,
-      bookerPhone: true,
-      amountPaid: true,
-      status: true,
-      holdUntil: true,
-      slotDate: true,
-      slotTime: true,
-    },
-  })
+  const booking = await queryOne<{
+    id: string
+    bookingNumber: string
+    bookerName: string
+    bookerPhone: string
+    amountPaid: number
+    status: string
+    holdUntil: Date | null
+    slotDate: Date
+    slotTime: string
+  }>(
+    `SELECT id, "bookingNumber", "bookerName", "bookerPhone", "amountPaid", status,
+            "holdUntil", "slotDate", "slotTime"
+     FROM "ConsultationBooking" WHERE "bookingNumber" = $1`,
+    [bookingNumber],
+  )
   if (!booking) return { ok: false, error: 'Booking not found.' } as const
   if (booking.status !== 'HELD') {
     return { ok: false, error: 'This booking is no longer awaiting payment.' } as const
@@ -342,10 +354,10 @@ export async function initializeConsultationPayment(bookingNumber: string) {
   // Persist the reference so the webhook + verify can find the row.
   // (paymentReference is unique — but a single booking may re-init if the
   // customer closed the popup; we just overwrite the latest reference.)
-  await (await getDb()).consultationBooking.update({
-    where: { id: booking.id },
-    data: { paymentReference: reference },
-  })
+  await query(
+    `UPDATE "ConsultationBooking" SET "paymentReference" = $1, "updatedAt" = NOW() WHERE id = $2`,
+    [reference, booking.id],
+  )
 
   // Initialize the Paystack transaction — Paystack returns an authorization
   // URL we redirect the customer to. After they pay (or close the popup),
@@ -355,7 +367,7 @@ export async function initializeConsultationPayment(bookingNumber: string) {
   const callbackUrl = `${siteUrl}/services/wardrobe-consultation/confirmed`
   const init = await initializePaystackTransaction({
     email: `${booking.bookingNumber.toLowerCase()}@wardrobecare.booking`,
-    amount: booking.amountPaid,
+    amount: num(booking.amountPaid),
     reference,
     callback_url: callbackUrl,
     metadata: {
@@ -380,7 +392,7 @@ export async function initializeConsultationPayment(bookingNumber: string) {
   return {
     ok: true,
     reference,
-    amount: booking.amountPaid,
+    amount: num(booking.amountPaid),
     authorizationUrl: init.data.authorization_url,
     // Paystack requires an email — we don't collect one in step 2 of the
     // mockup, so synthesise a deterministic placeholder. The bookerPhone
@@ -402,10 +414,21 @@ export async function initializeConsultationPayment(bookingNumber: string) {
 export async function confirmConsultationPayment(reference: string) {
   if (!reference) return { ok: false, error: 'Missing payment reference.' } as const
 
-  const booking = await (await getDb()).consultationBooking.findUnique({
-    where: { paymentReference: reference },
-    include: { user: { select: { id: true, name: true, email: true } } },
-  })
+  const booking = await queryOne<{
+    id: string
+    bookingNumber: string
+    status: string
+    bookerName: string
+    amountPaid: number
+    slotDate: Date
+    slotTime: string
+    sessionMode: string
+  }>(
+    `SELECT id, "bookingNumber", status, "bookerName", "amountPaid",
+            "slotDate", "slotTime", "sessionMode"
+     FROM "ConsultationBooking" WHERE "paymentReference" = $1`,
+    [reference],
+  )
   if (!booking) return { ok: false, error: 'Booking not found for that reference.' } as const
 
   // Idempotency: already paid (any post-HELD, pre-CANCELLED state).
@@ -429,31 +452,21 @@ export async function confirmConsultationPayment(reference: string) {
     return { ok: false, error: 'Payment could not be verified. If you were charged, please contact us.' } as const
   }
 
-  // Mark PAID in a transaction so we don't race with the webhook
+  // Mark PAID atomically: a conditional UPDATE race-protects against the
+  // webhook confirming the same row concurrently. We only flip if the
+  // status is still "pre-PAID" (HELD/EXPIRED/CANCELLED). This replaces the
+  // former `db.$transaction` block with a single atomic UPDATE.
   let didUpdate = false
   try {
-    await db.$transaction(async (tx) => {
-      const fresh = await tx.consultationBooking.findUnique({ where: { id: booking.id } })
-      if (!fresh) return
-      if (
-        fresh.status === 'PAID' ||
-        fresh.status === 'NEEDS_NEW_DATE' ||
-        fresh.status === 'CONFIRMED' ||
-        fresh.status === 'IN_SESSION' ||
-        fresh.status === 'COMPLETED' ||
-        fresh.status === 'SUMMARY_SENT' ||
-        fresh.status === 'NO_SHOW'
-      ) return
-      await tx.consultationBooking.update({
-        where: { id: booking.id },
-        data: {
-          status: 'PAID',
-          paidAt: new Date(),
-          holdUntil: null, // hold is satisfied
-        },
-      })
-      didUpdate = true
-    })
+    const updated = await queryOne<{ id: string }>(
+      `UPDATE "ConsultationBooking"
+          SET status = 'PAID', "paidAt" = NOW(), "holdUntil" = NULL, "updatedAt" = NOW()
+        WHERE id = $1
+          AND status NOT IN ('PAID','NEEDS_NEW_DATE','CONFIRMED','IN_SESSION','COMPLETED','SUMMARY_SENT','NO_SHOW')
+        RETURNING id`,
+      [booking.id],
+    )
+    didUpdate = !!updated
   } catch (e: any) {
     return { ok: false, error: e?.message ?? 'Could not mark booking as paid.' } as const
   }
@@ -469,7 +482,7 @@ export async function confirmConsultationPayment(reference: string) {
   await createStaffNotificationSafe({
     type: 'NEW_ORDER',
     title: `New paid consultation ${booking.bookingNumber}`,
-    body: `${booking.bookerName} paid ₦${booking.amountPaid.toLocaleString()} for ${booking.slotDate.toISOString().slice(0, 10)} at ${booking.slotTime}.`,
+    body: `${booking.bookerName} paid ₦${num(booking.amountPaid).toLocaleString()} for ${booking.slotDate.toISOString().slice(0, 10)} at ${booking.slotTime}.`,
     link: `/admin/services/consultations/${booking.id}`,
   })
 
@@ -481,7 +494,7 @@ export async function confirmConsultationPayment(reference: string) {
     slotDate: booking.slotDate.toISOString().slice(0, 10),
     slotTime: booking.slotTime,
     sessionMode: booking.sessionMode,
-    amountPaid: booking.amountPaid,
+    amountPaid: num(booking.amountPaid),
   } as const
 }
 
@@ -490,48 +503,75 @@ export async function confirmConsultationPayment(reference: string) {
 // ============================================================
 
 export async function getConsultationByBookingNumber(bookingNumber: string) {
-  const b = await (await getDb()).consultationBooking.findUnique({
-    where: { bookingNumber },
-    select: {
-      id: true,
-      bookingNumber: true,
-      bookerName: true,
-      bookerPhone: true,
-      contactMethod: true,
-      recipientName: true,
-      recipientRelation: true,
-      promptWhy: true,
-      occasions: true,
-      frustration: true,
-      sessionMode: true,
-      location: true,
-      slotDate: true,
-      slotTime: true,
-      amountPaid: true,
-      status: true,
-      paidAt: true,
-      holdUntil: true,
-      rescheduleReason: true,
-      rescheduledAt: true,
-      originalSlotDate: true,
-      originalSlotTime: true,
-      createdAt: true,
-    },
-  })
+  const b = await queryOne<{
+    id: string
+    bookingNumber: string
+    bookerName: string
+    bookerPhone: string
+    contactMethod: string
+    recipientName: string
+    recipientRelation: string | null
+    promptWhy: string | null
+    occasions: string | null
+    frustration: string | null
+    sessionMode: string
+    location: string | null
+    slotDate: Date
+    slotTime: string
+    amountPaid: number
+    status: string
+    paidAt: Date | null
+    holdUntil: Date | null
+    rescheduleReason: string | null
+    rescheduledAt: Date | null
+    originalSlotDate: Date | null
+    originalSlotTime: string | null
+    createdAt: Date
+  }>(
+    `SELECT id, "bookingNumber", "bookerName", "bookerPhone", "contactMethod",
+            "recipientName", "recipientRelation", "promptWhy", occasions, frustration,
+            "sessionMode", location, "slotDate", "slotTime", "amountPaid",
+            status, "paidAt", "holdUntil", "rescheduleReason", "rescheduledAt",
+            "originalSlotDate", "originalSlotTime", "createdAt"
+     FROM "ConsultationBooking"
+     WHERE "bookingNumber" = $1`,
+    [bookingNumber],
+  )
   if (!b) return null
 
   // Audit-trail events + reschedule offers live in their own tables now
   // (the old `proposedSlots` JSON column was removed). Fan out both
   // queries in parallel.
   const [events, rescheduleOffers] = await Promise.all([
-    (await getDb()).bookingEvent.findMany({
-      where: { bookingId: b.id },
-      orderBy: { createdAt: 'desc' },
-    }),
-    (await getDb()).rescheduleOffer.findMany({
-      where: { bookingId: b.id },
-      orderBy: { offeredAt: 'asc' },
-    }),
+    query<{
+      id: string
+      bookingId: string
+      actorId: string | null
+      actorType: string
+      fromStatus: string | null
+      toStatus: string
+      note: string | null
+      channel: string | null
+      createdAt: Date
+    }>(
+      `SELECT id, "bookingId", "actorId", "actorType", "fromStatus", "toStatus", note, channel, "createdAt"
+       FROM "BookingEvent" WHERE "bookingId" = $1 ORDER BY "createdAt" DESC`,
+      [b.id],
+    ),
+    query<{
+      id: string
+      bookingId: string
+      slotDate: Date
+      slotTime: string
+      offeredBy: string | null
+      offeredAt: Date
+      chosenAt: Date | null
+      expiresAt: Date | null
+    }>(
+      `SELECT id, "bookingId", "slotDate", "slotTime", "offeredBy", "offeredAt", "chosenAt", "expiresAt"
+       FROM "RescheduleOffer" WHERE "bookingId" = $1 ORDER BY "offeredAt" ASC`,
+      [b.id],
+    ),
   ])
 
   return {
@@ -562,11 +602,11 @@ export async function getConsultationByBookingNumber(bookingNumber: string) {
  * `acceptRescheduleSlot` matches the order the admin proposed.
  */
 async function parseProposedSlots(bookingId: string): Promise<Array<{ date: string; time: string }>> {
-  const offers = await (await getDb()).rescheduleOffer.findMany({
-    where: { bookingId },
-    orderBy: { offeredAt: 'asc' },
-    select: { slotDate: true, slotTime: true },
-  })
+  const offers = await query<{ slotDate: Date; slotTime: string }>(
+    `SELECT "slotDate", "slotTime" FROM "RescheduleOffer"
+     WHERE "bookingId" = $1 ORDER BY "offeredAt" ASC`,
+    [bookingId],
+  )
   return offers.map((o) => ({
     date: o.slotDate.toISOString().slice(0, 10),
     time: o.slotTime,
@@ -578,7 +618,20 @@ async function parseProposedSlots(bookingId: string): Promise<Array<{ date: stri
 // ============================================================
 
 export async function acceptRescheduleSlot(bookingNumber: string, slotIndex: number) {
-  const b = await (await getDb()).consultationBooking.findUnique({ where: { bookingNumber } })
+  const b = await queryOne<{
+    id: string
+    status: string
+    bookingNumber: string
+    userId: string | null
+    originalSlotDate: Date | null
+    originalSlotTime: string | null
+    slotDate: Date
+    slotTime: string
+  }>(
+    `SELECT id, status, "bookingNumber", "userId", "originalSlotDate", "originalSlotTime", "slotDate", "slotTime"
+     FROM "ConsultationBooking" WHERE "bookingNumber" = $1`,
+    [bookingNumber],
+  )
   if (!b) return { ok: false, error: 'Booking not found.' } as const
   if (b.status !== 'NEEDS_NEW_DATE') {
     return { ok: false, error: 'This booking is not awaiting a reschedule.' } as const
@@ -587,10 +640,11 @@ export async function acceptRescheduleSlot(bookingNumber: string, slotIndex: num
   // Load the admin's offered slots from the RescheduleOffer table.
   // Ordered by offeredAt so `slotIndex` matches the order the customer
   // saw in the picker.
-  const offers = await (await getDb()).rescheduleOffer.findMany({
-    where: { bookingId: b.id },
-    orderBy: { offeredAt: 'asc' },
-  })
+  const offers = await query<{ id: string; slotDate: Date; slotTime: string }>(
+    `SELECT id, "slotDate", "slotTime" FROM "RescheduleOffer"
+     WHERE "bookingId" = $1 ORDER BY "offeredAt" ASC`,
+    [b.id],
+  )
   if (slotIndex < 0 || slotIndex >= offers.length) {
     return { ok: false, error: 'Please pick one of the proposed slots.' } as const
   }
@@ -603,15 +657,13 @@ export async function acceptRescheduleSlot(bookingNumber: string, slotIndex: num
   // booked the same slot directly. The current booking's own row
   // doesn't count (it's about to be moved).
   const slotDateObj = dateOnly(pickDate)
-  const clash = await (await getDb()).consultationBooking.findFirst({
-    where: {
-      id: { not: b.id },
-      slotDate: slotDateObj,
-      slotTime: pickTime,
-      status: { in: ['HELD', 'PAID', 'CONFIRMED', 'NEEDS_NEW_DATE', 'IN_SESSION'] },
-    },
-    select: { id: true, bookingNumber: true },
-  })
+  const clash = await queryOne<{ id: string; bookingNumber: string }>(
+    `SELECT id, "bookingNumber" FROM "ConsultationBooking"
+     WHERE id <> $1 AND "slotDate" = $2 AND "slotTime" = $3
+       AND status IN ('HELD', 'PAID', 'CONFIRMED', 'NEEDS_NEW_DATE', 'IN_SESSION')
+     LIMIT 1`,
+    [b.id, slotDateObj, pickTime],
+  )
   if (clash) {
     return {
       ok: false,
@@ -620,27 +672,34 @@ export async function acceptRescheduleSlot(bookingNumber: string, slotIndex: num
   }
 
   try {
-    await (await getDb()).consultationBooking.update({
-      where: { id: b.id },
-      data: {
-        originalSlotDate: b.originalSlotDate ?? b.slotDate,
-        originalSlotTime: b.originalSlotTime ?? b.slotTime,
-        slotDate: slotDateObj,
-        slotTime: pickTime,
-        status: 'PAID',
-        rescheduledAt: new Date(),
-      },
-    })
+    await query(
+      `UPDATE "ConsultationBooking"
+         SET "originalSlotDate" = $1,
+             "originalSlotTime" = $2,
+             "slotDate" = $3,
+             "slotTime" = $4,
+             status = 'PAID',
+             "rescheduledAt" = NOW(),
+             "updatedAt" = NOW()
+       WHERE id = $5`,
+      [
+        b.originalSlotDate ?? b.slotDate,
+        b.originalSlotTime ?? b.slotTime,
+        slotDateObj,
+        pickTime,
+        b.id,
+      ],
+    )
     // Stamp the chosen offer. Clear any previously-chosen offers on the
     // same booking first (there should only ever be one chosen).
-    await (await getDb()).rescheduleOffer.updateMany({
-      where: { bookingId: b.id, chosenAt: { not: null } },
-      data: { chosenAt: null },
-    })
-    await (await getDb()).rescheduleOffer.update({
-      where: { id: pick.id },
-      data: { chosenAt: new Date() },
-    })
+    await query(
+      `UPDATE "RescheduleOffer" SET "chosenAt" = NULL WHERE "bookingId" = $1 AND "chosenAt" IS NOT NULL`,
+      [b.id],
+    )
+    await query(
+      `UPDATE "RescheduleOffer" SET "chosenAt" = NOW() WHERE id = $1`,
+      [pick.id],
+    )
   } catch (e: any) {
     return { ok: false, error: e?.message ?? 'Could not update booking.' } as const
   }
@@ -668,7 +727,16 @@ export async function acceptRescheduleSlot(bookingNumber: string, slotIndex: num
 // ============================================================
 
 export async function submitRescheduleSuggestion(bookingNumber: string, freeText: string) {
-  const b = await (await getDb()).consultationBooking.findUnique({ where: { bookingNumber } })
+  const b = await queryOne<{
+    id: string
+    status: string
+    bookingNumber: string
+    rescheduleReason: string | null
+  }>(
+    `SELECT id, status, "bookingNumber", "rescheduleReason"
+     FROM "ConsultationBooking" WHERE "bookingNumber" = $1`,
+    [bookingNumber],
+  )
   if (!b) return { ok: false, error: 'Booking not found.' } as const
   if (b.status !== 'NEEDS_NEW_DATE') {
     return { ok: false, error: 'This booking is not awaiting a reschedule.' } as const
@@ -682,19 +750,16 @@ export async function submitRescheduleSuggestion(bookingNumber: string, freeText
   // so the booking detail page keeps showing the "we have your suggestions"
   // banner until staff confirm manually.
   try {
-    await (await getDb()).consultationBooking.update({
-      where: { id: b.id },
-      data: {
-        // Append to rescheduleReason so staff see both the original reason
-        // AND the customer's reply in one place.
-        rescheduleReason: [
-          b.rescheduleReason ?? '',
-          '',
-          '— Customer reply —',
-          freeText.trim(),
-        ].join('\n').trim(),
-      },
-    })
+    const newReason = [
+      b.rescheduleReason ?? '',
+      '',
+      '— Customer reply —',
+      freeText.trim(),
+    ].join('\n').trim()
+    await query(
+      `UPDATE "ConsultationBooking" SET "rescheduleReason" = $1, "updatedAt" = NOW() WHERE id = $2`,
+      [newReason, b.id],
+    )
   } catch (e: any) {
     return { ok: false, error: e?.message ?? 'Could not save your suggestions.' } as const
   }
@@ -737,7 +802,19 @@ export async function adminProposeReschedule(input: z.infer<typeof proposeSchema
   }
   const d = parsed.data
 
-  const b = await (await getDb()).consultationBooking.findUnique({ where: { id: d.bookingId } })
+  const b = await queryOne<{
+    id: string
+    status: string
+    bookingNumber: string
+    originalSlotDate: Date | null
+    originalSlotTime: string | null
+    slotDate: Date
+    slotTime: string
+  }>(
+    `SELECT id, status, "bookingNumber", "originalSlotDate", "originalSlotTime", "slotDate", "slotTime"
+     FROM "ConsultationBooking" WHERE id = $1`,
+    [d.bookingId],
+  )
   if (!b) return { ok: false, error: 'Booking not found.' } as const
   // Allow reschedule proposal from PAID or CONFIRMED (a rescheduled
   // booking sits back at PAID after acceptRescheduleSlot, so PAID
@@ -752,29 +829,34 @@ export async function adminProposeReschedule(input: z.infer<typeof proposeSchema
   }
 
   try {
-    await (await getDb()).consultationBooking.update({
-      where: { id: b.id },
-      data: {
-        status: 'NEEDS_NEW_DATE',
-        originalSlotDate: b.originalSlotDate ?? b.slotDate,
-        originalSlotTime: b.originalSlotTime ?? b.slotTime,
-        rescheduleReason: d.reason.trim(),
-      },
-    })
+    await query(
+      `UPDATE "ConsultationBooking"
+         SET status = 'NEEDS_NEW_DATE',
+             "originalSlotDate" = $1,
+             "originalSlotTime" = $2,
+             "rescheduleReason" = $3,
+             "updatedAt" = NOW()
+       WHERE id = $4`,
+      [
+        b.originalSlotDate ?? b.slotDate,
+        b.originalSlotTime ?? b.slotTime,
+        d.reason.trim(),
+        b.id,
+      ],
+    )
 
     // Replace existing offers (if any) so a re-propose clears the old
     // set before writing the new one — the customer only sees the
     // latest slots. Each offer is its own row in the RescheduleOffer
     // table now (the old `proposedSlots` JSON column was removed).
-    await (await getDb()).rescheduleOffer.deleteMany({ where: { bookingId: b.id } })
-    await (await getDb()).rescheduleOffer.createMany({
-      data: d.slots.map((s) => ({
-        bookingId: b.id,
-        slotDate: dateOnly(s.date),
-        slotTime: s.time,
-        offeredBy: admin.id,
-      })),
-    })
+    await query(`DELETE FROM "RescheduleOffer" WHERE "bookingId" = $1`, [b.id])
+    for (const s of d.slots) {
+      await query(
+        `INSERT INTO "RescheduleOffer" (id, "bookingId", "slotDate", "slotTime", "offeredBy", "offeredAt")
+         VALUES ($1, $2, $3, $4, $5, NOW())`,
+        [crypto.randomUUID(), b.id, dateOnly(s.date), s.time, admin.id],
+      )
+    }
 
     await writeBookingEvent(b.id, b.status, 'NEEDS_NEW_DATE', {
       actorId: admin.id,
@@ -828,7 +910,20 @@ export async function adminManualReschedule(input: z.infer<typeof manualReschedu
   }
   const d = parsed.data
 
-  const b = await (await getDb()).consultationBooking.findUnique({ where: { id: d.bookingId } })
+  const b = await queryOne<{
+    id: string
+    status: string
+    bookingNumber: string
+    originalSlotDate: Date | null
+    originalSlotTime: string | null
+    slotDate: Date
+    slotTime: string
+    rescheduleReason: string | null
+  }>(
+    `SELECT id, status, "bookingNumber", "originalSlotDate", "originalSlotTime", "slotDate", "slotTime", "rescheduleReason"
+     FROM "ConsultationBooking" WHERE id = $1`,
+    [d.bookingId],
+  )
   if (!b) return { ok: false, error: 'Booking not found.' } as const
   // Only bookings currently in a reschedule flow can be manually
   // moved. NEEDS_NEW_DATE (admin proposed, customer hasn't accepted)
@@ -850,16 +945,13 @@ export async function adminManualReschedule(input: z.infer<typeof manualReschedu
 
   // Reject if the target slot is already taken by another PAID/CONFIRMED/HELD booking.
   // (The current booking's own row doesn't count.)
-  const clash = await (await getDb()).consultationBooking.findFirst({
-    where: {
-      id: { not: b.id },
-      slotDate: slotDateObj,
-      slotTime: d.slotTime,
-      // NEEDS_NEW_DATE bookings also block the slot.
-      status: { in: ['HELD', 'PAID', 'CONFIRMED', 'NEEDS_NEW_DATE', 'IN_SESSION'] },
-    },
-    select: { id: true, bookingNumber: true },
-  })
+  const clash = await queryOne<{ id: string; bookingNumber: string }>(
+    `SELECT id, "bookingNumber" FROM "ConsultationBooking"
+     WHERE id <> $1 AND "slotDate" = $2 AND "slotTime" = $3
+       AND status IN ('HELD', 'PAID', 'CONFIRMED', 'NEEDS_NEW_DATE', 'IN_SESSION')
+     LIMIT 1`,
+    [b.id, slotDateObj, d.slotTime],
+  )
   if (clash) {
     return {
       ok: false,
@@ -868,30 +960,33 @@ export async function adminManualReschedule(input: z.infer<typeof manualReschedu
   }
 
   try {
-    await (await getDb()).consultationBooking.update({
-      where: { id: b.id },
-      data: {
-        originalSlotDate: b.originalSlotDate ?? b.slotDate,
-        originalSlotTime: b.originalSlotTime ?? b.slotTime,
-        slotDate: slotDateObj,
-        slotTime: d.slotTime,
-        // Status becomes PAID so the customer sees the new date and the
-        // booking is ready for admin confirmation. (RESCHEDULED was
-        // removed from the enum — BookingEvent.toStatus below still
-        // records 'RESCHEDULED' as the logical transition label.)
-        status: 'PAID',
-        rescheduledAt: new Date(),
-        // Append the admin's note to rescheduleReason so it appears in the
-        // audit trail alongside any customer reply.
-        rescheduleReason: [
-          b.rescheduleReason ?? '',
-          d.note?.trim() ? `— Admin manual reschedule: ${d.note.trim()}` : '',
-        ]
-          .filter(Boolean)
-          .join('\n')
-          .trim(),
-      },
-    })
+    const newReason = [
+      b.rescheduleReason ?? '',
+      d.note?.trim() ? `— Admin manual reschedule: ${d.note.trim()}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n')
+      .trim()
+    await query(
+      `UPDATE "ConsultationBooking"
+         SET "originalSlotDate" = $1,
+             "originalSlotTime" = $2,
+             "slotDate" = $3,
+             "slotTime" = $4,
+             status = 'PAID',
+             "rescheduledAt" = NOW(),
+             "rescheduleReason" = $5,
+             "updatedAt" = NOW()
+       WHERE id = $6`,
+      [
+        b.originalSlotDate ?? b.slotDate,
+        b.originalSlotTime ?? b.slotTime,
+        slotDateObj,
+        d.slotTime,
+        newReason,
+        b.id,
+      ],
+    )
 
     await writeBookingEvent(b.id, b.status, b.status, {
       actorId: admin.id,
@@ -930,16 +1025,19 @@ export async function adminManualReschedule(input: z.infer<typeof manualReschedu
 
 export async function adminConfirmConsultation(bookingId: string) {
   const admin = await requireStaffWithPermission('service.enquiry.manage')
-  const b = await (await getDb()).consultationBooking.findUnique({ where: { id: bookingId } })
+  const b = await queryOne<{ status: string; bookingNumber: string }>(
+    `SELECT status, "bookingNumber" FROM "ConsultationBooking" WHERE id = $1`,
+    [bookingId],
+  )
   if (!b) return { ok: false, error: 'Booking not found.' } as const
   if (b.status !== 'PAID') {
     return { ok: false, error: 'Only paid bookings can be confirmed.' } as const
   }
   try {
-    await (await getDb()).consultationBooking.update({
-      where: { id: bookingId },
-      data: { status: 'CONFIRMED' },
-    })
+    await query(
+      `UPDATE "ConsultationBooking" SET status = 'CONFIRMED', "updatedAt" = NOW() WHERE id = $1`,
+      [bookingId],
+    )
     await writeBookingEvent(bookingId, b.status, 'CONFIRMED', {
       actorId: admin.id,
       actorType: 'STAFF',
@@ -970,13 +1068,16 @@ export async function adminConfirmConsultation(bookingId: string) {
 
 export async function adminCompleteConsultation(bookingId: string) {
   const admin = await requireStaffWithPermission('service.enquiry.manage')
-  const b = await (await getDb()).consultationBooking.findUnique({ where: { id: bookingId } })
+  const b = await queryOne<{ status: string; bookingNumber: string }>(
+    `SELECT status, "bookingNumber" FROM "ConsultationBooking" WHERE id = $1`,
+    [bookingId],
+  )
   if (!b) return { ok: false, error: 'Booking not found.' } as const
   try {
-    await (await getDb()).consultationBooking.update({
-      where: { id: bookingId },
-      data: { status: 'COMPLETED' },
-    })
+    await query(
+      `UPDATE "ConsultationBooking" SET status = 'COMPLETED', "updatedAt" = NOW() WHERE id = $1`,
+      [bookingId],
+    )
     await writeBookingEvent(bookingId, b.status, 'COMPLETED', {
       actorId: admin.id,
       actorType: 'STAFF',
@@ -1010,20 +1111,24 @@ async function createStaffNotificationSafe(input: {
   link?: string
 }) {
   try {
-    const staff = await (await getDb()).user.findMany({
-      where: { role: { not: 'CUSTOMER' }, active: true },
-      select: { id: true },
-    })
-    if (!staff.length) return
-    await (await getDb()).notification.createMany({
-      data: staff.map((s) => ({
-        recipientId: s.id,
-        type: input.type,
-        title: input.title,
-        body: input.body,
-        link: input.link,
-      })),
-    })
+    const staff = await query<{ id: string }>(
+      `SELECT id FROM "User" WHERE role <> 'CUSTOMER' AND active = true`,
+    )
+    if (staff.length === 0) return
+    for (const s of staff) {
+      await query(
+        `INSERT INTO "Notification" (id, "recipientId", type, title, body, link, read, metadata, "createdAt", "updatedAt")
+         VALUES ($1, $2, $3, $4, $5, $6, false, NULL, NOW(), NOW())`,
+        [
+          crypto.randomUUID(),
+          s.id,
+          input.type,
+          input.title,
+          input.body ?? null,
+          input.link ?? null,
+        ],
+      )
+    }
   } catch (e) {
     console.error('[consultations] createStaffNotificationSafe failed:', e)
   }
