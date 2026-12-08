@@ -1,5 +1,6 @@
 'use server'
 import { getDb } from '@/lib/db-lazy'
+import { query, queryOne, num } from '@/lib/db-pg'
 
 /**
  * Admin server actions for all NEW entities introduced in the dashboard upgrade.
@@ -41,11 +42,12 @@ const LIMIT_PER_TYPE = 5
  * Server action — cannot be imported directly by client components
  * without going through the 'use server' boundary.
  */
-export async function adminSearch(query: string): Promise<SearchResult[]> {
+export async function adminSearch(searchQuery: string): Promise<SearchResult[]> {
   await requireStaff()
-  const q = query.trim()
+  const q = searchQuery.trim()
   if (q.length < 2) return []
 
+  const like = `%${q}%`
   const [
     products,
     orders,
@@ -55,72 +57,49 @@ export async function adminSearch(query: string): Promise<SearchResult[]> {
     coupons,
     reviews,
   ] = await Promise.all([
-    (await getDb()).product.findMany({
-      where: {
-        OR: [
-          { name: { contains: q } },
-          { sku: { contains: q } },
-          { slug: { contains: q } },
-          { tags: { contains: q } },
-        ],
-      },
-      take: LIMIT_PER_TYPE,
-      select: { id: true, name: true, sku: true, slug: true, price: true, salePrice: true },
-    }),
-    (await getDb()).order.findMany({
-      where: {
-        OR: [
-          { orderNumber: { contains: q } },
-          { customerName: { contains: q } },
-          { email: { contains: q } },
-          { phone: { contains: q } },
-        ],
-      },
-      take: LIMIT_PER_TYPE,
-      select: { id: true, orderNumber: true, customerName: true, total: true, status: true, createdAt: true },
-    }),
-    (await getDb()).user.findMany({
-      where: {
-        role: 'CUSTOMER',
-        OR: [
-          { name: { contains: q } },
-          { email: { contains: q } },
-          { phone: { contains: q } },
-        ],
-      },
-      take: LIMIT_PER_TYPE,
-      select: { id: true, name: true, email: true, phone: true },
-    }),
-    (await getDb()).category.findMany({
-      where: {
-        OR: [{ name: { contains: q } }, { slug: { contains: q } }],
-      },
-      take: LIMIT_PER_TYPE,
-      select: { id: true, name: true, slug: true },
-    }),
-    (await getDb()).brand.findMany({
-      where: {
-        OR: [{ name: { contains: q } }, { slug: { contains: q } }],
-      },
-      take: LIMIT_PER_TYPE,
-      select: { id: true, name: true, slug: true, country: true },
-    }),
-    (await getDb()).coupon.findMany({
-      where: { code: { contains: q } },
-      take: LIMIT_PER_TYPE,
-      select: { id: true, code: true, type: true, value: true, active: true },
-    }),
-    (await getDb()).review.findMany({
-      where: {
-        OR: [
-          { authorName: { contains: q } },
-          { title: { contains: q } },
-          { comment: { contains: q } },
-        ],
-      },
-      take: LIMIT_PER_TYPE,
-      include: { product: { select: { name: true } } },
-    }),
+    query<any>(
+      `SELECT id, name, sku, slug, price, "salePrice" FROM "Product"
+       WHERE name ILIKE $1 OR sku ILIKE $1 OR slug ILIKE $1 OR tags ILIKE $1
+       LIMIT $2`,
+      [like, LIMIT_PER_TYPE],
+    ),
+    query<any>(
+      `SELECT id, "orderNumber", "customerName", total, status, "createdAt" FROM "Order"
+       WHERE "orderNumber" ILIKE $1 OR "customerName" ILIKE $1 OR email ILIKE $1 OR phone ILIKE $1
+       LIMIT $2`,
+      [like, LIMIT_PER_TYPE],
+    ),
+    query<any>(
+      `SELECT id, name, email, phone FROM "User"
+       WHERE role = 'CUSTOMER' AND (name ILIKE $1 OR email ILIKE $1 OR phone ILIKE $1)
+       LIMIT $2`,
+      [like, LIMIT_PER_TYPE],
+    ),
+    query<any>(
+      `SELECT id, name, slug FROM "Category"
+       WHERE name ILIKE $1 OR slug ILIKE $1
+       LIMIT $2`,
+      [like, LIMIT_PER_TYPE],
+    ),
+    query<any>(
+      `SELECT id, name, slug, country FROM "Brand"
+       WHERE name ILIKE $1 OR slug ILIKE $1
+       LIMIT $2`,
+      [like, LIMIT_PER_TYPE],
+    ),
+    query<any>(
+      `SELECT id, code, type, value, active FROM "Coupon"
+       WHERE code ILIKE $1
+       LIMIT $2`,
+      [like, LIMIT_PER_TYPE],
+    ),
+    query<any>(
+      `SELECT r.id, r.title, r."authorName", r.rating, p.name AS "productName" FROM "Review" r
+       JOIN "Product" p ON p.id = r."productId"
+       WHERE r."authorName" ILIKE $1 OR r.title ILIKE $1 OR r.comment ILIKE $1
+       LIMIT $2`,
+      [like, LIMIT_PER_TYPE],
+    ),
   ])
 
   const results: SearchResult[] = []
@@ -130,7 +109,7 @@ export async function adminSearch(query: string): Promise<SearchResult[]> {
       type: 'product',
       id: p.id,
       title: p.name,
-      subtitle: `${p.sku} · ₦${(p.salePrice ?? p.price).toLocaleString()}`,
+      subtitle: `${p.sku} · ₦${(num(p.salePrice) || num(p.price)).toLocaleString()}`,
       href: `/admin/products/${p.id}`,
     })
   }
@@ -139,7 +118,7 @@ export async function adminSearch(query: string): Promise<SearchResult[]> {
       type: 'order',
       id: o.id,
       title: o.orderNumber,
-      subtitle: `${o.customerName} · ₦${o.total.toLocaleString()} · ${o.status}`,
+      subtitle: `${o.customerName} · ₦${num(o.total).toLocaleString()} · ${o.status}`,
       href: `/admin/orders/${o.id}`,
     })
   }
@@ -175,7 +154,7 @@ export async function adminSearch(query: string): Promise<SearchResult[]> {
       type: 'coupon',
       id: c.id,
       title: c.code,
-      subtitle: `${c.type} ${c.value}${c.active ? '' : ' · inactive'}`,
+      subtitle: `${c.type} ${num(c.value)}${c.active ? '' : ' · inactive'}`,
       href: `/admin/coupons/${c.id}`,
     })
   }
@@ -183,8 +162,8 @@ export async function adminSearch(query: string): Promise<SearchResult[]> {
     results.push({
       type: 'review',
       id: r.id,
-      title: r.title ?? `Rating: ${r.rating}★`,
-      subtitle: `${r.authorName} on ${r.product.name}`,
+      title: r.title ?? `Rating: ${num(r.rating)}★`,
+      subtitle: `${r.authorName} on ${r.productName}`,
       href: `/admin/reviews`,
     })
   }
@@ -216,21 +195,26 @@ export async function adminCreateCategory(input: Record<string, any>) {
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid input' }
   const data = parsed.data
   try {
-    const created = await (await getDb()).category.create({
-      data: {
-        name: data.name,
-        slug: data.slug || slugify(data.name),
-        description: data.description,
-        parentId: data.parentId || null,
-        image: data.image,
-        order: data.order ?? 0,
-        featured: data.featured ?? false,
-        active: data.active ?? true,
-        seoTitle: data.seoTitle,
-        seoDescription: data.seoDescription,
-        seoKeywords: data.seoKeywords,
-      },
-    })
+    const newId = crypto.randomUUID()
+    const created = await queryOne<any>(
+      `INSERT INTO "Category" (id, name, slug, description, "parentId", image, "order", featured, active, "seoTitle", "seoDescription", "seoKeywords", "createdAt", "updatedAt")
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, NOW(), NOW())
+       RETURNING id, name, slug`,
+      [
+        newId,
+        data.name,
+        data.slug || slugify(data.name),
+        data.description ?? null,
+        data.parentId || null,
+        data.image ?? null,
+        data.order ?? 0,
+        data.featured ?? false,
+        data.active ?? true,
+        data.seoTitle ?? null,
+        data.seoDescription ?? null,
+        data.seoKeywords ?? null,
+      ],
+    )
     await auditLog({
       actorId: user.id,
       action: 'category.create',
@@ -252,24 +236,25 @@ export async function adminUpdateCategory(id: string, input: Record<string, any>
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid input' }
   const data = parsed.data
   try {
-    const before = await (await getDb()).category.findUnique({ where: { id } })
+    const before = await queryOne<any>(`SELECT * FROM "Category" WHERE id = $1`, [id])
     if (!before) return { ok: false, error: 'Category not found' }
-    await (await getDb()).category.update({
-      where: { id },
-      data: {
-        name: data.name,
-        slug: data.slug || slugify(data.name),
-        description: data.description,
-        parentId: data.parentId || null,
-        image: data.image,
-        order: data.order ?? 0,
-        featured: data.featured ?? false,
-        active: data.active ?? true,
-        seoTitle: data.seoTitle,
-        seoDescription: data.seoDescription,
-        seoKeywords: data.seoKeywords,
-      },
-    })
+    await query(
+      `UPDATE "Category" SET name = $1, slug = $2, description = $3, "parentId" = $4, image = $5, "order" = $6, featured = $7, active = $8, "seoTitle" = $9, "seoDescription" = $10, "seoKeywords" = $11, "updatedAt" = NOW() WHERE id = $12`,
+      [
+        data.name,
+        data.slug || slugify(data.name),
+        data.description ?? null,
+        data.parentId || null,
+        data.image ?? null,
+        data.order ?? 0,
+        data.featured ?? false,
+        data.active ?? true,
+        data.seoTitle ?? null,
+        data.seoDescription ?? null,
+        data.seoKeywords ?? null,
+        id,
+      ],
+    )
     await auditLog({
       actorId: user.id,
       action: 'category.update',
@@ -289,11 +274,11 @@ export async function adminUpdateCategory(id: string, input: Record<string, any>
 export async function adminDeleteCategory(id: string) {
   const user = await requireStaffWithPermission('category.manage')
   try {
-    const cat = await (await getDb()).category.findUnique({ where: { id }, select: { name: true, slug: true } })
+    const cat = await queryOne<any>(`SELECT name, slug FROM "Category" WHERE id = $1`, [id])
     if (!cat) return { ok: false, error: 'Category not found' }
     // Set children's parent to null to avoid cascade delete
-    await (await getDb()).category.updateMany({ where: { parentId: id }, data: { parentId: null } })
-    await (await getDb()).category.delete({ where: { id } })
+    await query(`UPDATE "Category" SET "parentId" = NULL WHERE "parentId" = $1`, [id])
+    await query(`DELETE FROM "Category" WHERE id = $1`, [id])
     await auditLog({
       actorId: user.id,
       action: 'category.delete',
@@ -312,21 +297,19 @@ export async function adminDeleteCategory(id: string) {
 export async function adminReorderCategory(id: string, direction: 'up' | 'down') {
   const user = await requireStaffWithPermission('category.manage')
   try {
-    const cat = await (await getDb()).category.findUnique({ where: { id } })
+    const cat = await queryOne<any>(`SELECT id, name, "parentId", "order" FROM "Category" WHERE id = $1`, [id])
     if (!cat) return { ok: false, error: 'Category not found' }
-    const siblings = await (await getDb()).category.findMany({
-      where: { parentId: cat.parentId },
-      orderBy: { order: 'asc' },
-    })
+    const siblings = await query<any>(
+      `SELECT id, "order" FROM "Category" WHERE "parentId" IS NOT DISTINCT FROM $1 ORDER BY "order" ASC`,
+      [cat.parentId],
+    )
     const idx = siblings.findIndex((s) => s.id === id)
     if (idx < 0) return { ok: false, error: 'Category not in siblings list' }
     const swapIdx = direction === 'up' ? idx - 1 : idx + 1
     if (swapIdx < 0 || swapIdx >= siblings.length) return { ok: true }
     const other = siblings[swapIdx]
-    await db.$transaction([
-      (await getDb()).category.update({ where: { id: cat.id }, data: { order: other.order } }),
-      (await getDb()).category.update({ where: { id: other.id }, data: { order: cat.order } }),
-    ])
+    await query(`UPDATE "Category" SET "order" = $1, "updatedAt" = NOW() WHERE id = $2`, [other.order, cat.id])
+    await query(`UPDATE "Category" SET "order" = $1, "updatedAt" = NOW() WHERE id = $2`, [cat.order, other.id])
     await auditLog({
       actorId: user.id,
       action: 'category.reorder',
@@ -360,16 +343,21 @@ export async function adminCreateBrand(input: Record<string, any>) {
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid input' }
   const data = parsed.data
   try {
-    const created = await (await getDb()).brand.create({
-      data: {
-        name: data.name,
-        slug: data.slug || slugify(data.name),
-        description: data.description,
-        logoUrl: data.logoUrl,
-        country: data.country,
-        active: data.active ?? true,
-      },
-    })
+    const newId = crypto.randomUUID()
+    const created = await queryOne<any>(
+      `INSERT INTO "Brand" (id, name, slug, description, "logoUrl", country, active, "createdAt", "updatedAt")
+       VALUES ($1, $2, $3, $4, $5, $6, $7, NOW(), NOW())
+       RETURNING id, name, slug`,
+      [
+        newId,
+        data.name,
+        data.slug || slugify(data.name),
+        data.description ?? null,
+        data.logoUrl ?? null,
+        data.country ?? null,
+        data.active ?? true,
+      ],
+    )
     await auditLog({
       actorId: user.id,
       action: 'brand.create',
@@ -391,19 +379,20 @@ export async function adminUpdateBrand(id: string, input: Record<string, any>) {
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid input' }
   const data = parsed.data
   try {
-    const before = await (await getDb()).brand.findUnique({ where: { id } })
+    const before = await queryOne<any>(`SELECT * FROM "Brand" WHERE id = $1`, [id])
     if (!before) return { ok: false, error: 'Brand not found' }
-    await (await getDb()).brand.update({
-      where: { id },
-      data: {
-        name: data.name,
-        slug: data.slug || slugify(data.name),
-        description: data.description,
-        logoUrl: data.logoUrl,
-        country: data.country,
-        active: data.active ?? true,
-      },
-    })
+    await query(
+      `UPDATE "Brand" SET name = $1, slug = $2, description = $3, "logoUrl" = $4, country = $5, active = $6, "updatedAt" = NOW() WHERE id = $7`,
+      [
+        data.name,
+        data.slug || slugify(data.name),
+        data.description ?? null,
+        data.logoUrl ?? null,
+        data.country ?? null,
+        data.active ?? true,
+        id,
+      ],
+    )
     await auditLog({
       actorId: user.id,
       action: 'brand.update',
@@ -423,11 +412,11 @@ export async function adminUpdateBrand(id: string, input: Record<string, any>) {
 export async function adminDeleteBrand(id: string) {
   const user = await requireStaffWithPermission('brand.manage')
   try {
-    const brand = await (await getDb()).brand.findUnique({ where: { id }, select: { name: true, slug: true } })
+    const brand = await queryOne<any>(`SELECT name, slug FROM "Brand" WHERE id = $1`, [id])
     if (!brand) return { ok: false, error: 'Brand not found' }
     // Null out brandId on products to avoid cascade delete
-    await (await getDb()).product.updateMany({ where: { brandId: id }, data: { brandId: null } })
-    await (await getDb()).brand.delete({ where: { id } })
+    await query(`UPDATE "Product" SET "brandId" = NULL WHERE "brandId" = $1`, [id])
+    await query(`DELETE FROM "Brand" WHERE id = $1`, [id])
     await auditLog({
       actorId: user.id,
       action: 'brand.delete',
@@ -461,34 +450,35 @@ export async function adminAdjustInventory(input: Record<string, any>) {
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid input' }
   const data = parsed.data
   try {
-    const variant = await (await getDb()).productVariant.findUnique({
-      where: { id: data.variantId },
-      include: { product: { select: { id: true, name: true } } },
-    })
+    const variant = await queryOne<any>(
+      `SELECT pv.id, pv."productId", pv.size, pv.stock, pv."lowStockThreshold", p.name AS "productName"
+       FROM "ProductVariant" pv
+       JOIN "Product" p ON p.id = pv."productId"
+       WHERE pv.id = $1`,
+      [data.variantId],
+    )
     if (!variant) return { ok: false, error: 'Variant not found' }
-    const previousQty = variant.stock
+    const previousQty = num(variant.stock)
     const newQty = data.newQty
     const difference = newQty - previousQty
 
-    await db.$transaction(async (tx) => {
-      await tx.productVariant.update({
-        where: { id: data.variantId },
-        data: { stock: newQty },
-      })
-      await tx.inventoryAdjustment.create({
-        data: {
-          productId: variant.productId,
-          variantId: variant.id,
-          previousQty,
-          newQty,
-          difference,
-          reason: data.reason,
-          note: data.note,
-          reference: data.reference,
-          authorId: user.id,
-        },
-      })
-    })
+    await query(`UPDATE "ProductVariant" SET stock = $1, "updatedAt" = NOW() WHERE id = $2`, [newQty, data.variantId])
+    await query(
+      `INSERT INTO "InventoryAdjustment" (id, "productId", "variantId", "previousQty", "newQty", difference, reason, note, reference, "authorId", "createdAt")
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW())`,
+      [
+        crypto.randomUUID(),
+        variant.productId,
+        variant.id,
+        previousQty,
+        newQty,
+        difference,
+        data.reason,
+        data.note ?? null,
+        data.reference ?? null,
+        user.id,
+      ],
+    )
 
     await auditLog({
       actorId: user.id,
@@ -497,23 +487,23 @@ export async function adminAdjustInventory(input: Record<string, any>) {
       entityId: data.variantId,
       before: { stock: previousQty },
       after: { stock: newQty },
-      description: `Adjusted stock on "${variant.product.name}" (${variant.size ?? 'default'}): ${previousQty} → ${newQty} (${difference > 0 ? '+' : ''}${difference}, reason: ${data.reason})`,
+      description: `Adjusted stock on "${variant.productName}" (${variant.size ?? 'default'}): ${previousQty} → ${newQty} (${difference > 0 ? '+' : ''}${difference}, reason: ${data.reason})`,
     })
 
     // Auto-create notification if low/out of stock
     if (newQty <= 0) {
       await createSystemNotifications({
         type: 'OUT_OF_STOCK',
-        title: `"${variant.product.name}" is out of stock`,
+        title: `"${variant.productName}" is out of stock`,
         body: `Variant ${variant.size ?? 'default'} dropped to 0 (was ${previousQty})`,
         link: `/admin/inventory?variant=${variant.id}`,
         metadata: { variantId: variant.id, productId: variant.productId },
       })
-    } else if (newQty <= variant.lowStockThreshold) {
+    } else if (newQty <= num(variant.lowStockThreshold)) {
       await createSystemNotifications({
         type: 'LOW_INVENTORY',
-        title: `"${variant.product.name}" is low on stock`,
-        body: `Variant ${variant.size ?? 'default'} has ${newQty} units (threshold ${variant.lowStockThreshold})`,
+        title: `"${variant.productName}" is low on stock`,
+        body: `Variant ${variant.size ?? 'default'} has ${newQty} units (threshold ${num(variant.lowStockThreshold)})`,
         link: `/admin/inventory?variant=${variant.id}`,
         metadata: { variantId: variant.id, productId: variant.productId },
       })
@@ -574,31 +564,36 @@ export async function adminCreateCoupon(input: Record<string, any>) {
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid input' }
   const data = parsed.data
   try {
-    const created = await (await getDb()).coupon.create({
-      data: {
-        code: data.code.toUpperCase(),
-        description: data.description,
-        type: data.type,
-        value: data.value,
-        minOrder: data.minOrder,
-        maxDiscount: data.maxDiscount,
-        usageLimit: data.usageLimit,
-        perCustomerLimit: data.perCustomerLimit,
-        active: data.active ?? true,
-        startsAt: data.startsAt ? new Date(data.startsAt) : null,
-        endsAt: data.endsAt ? new Date(data.endsAt) : null,
-        appliesToProducts: data.appliesToProducts,
-        appliesToCategories: data.appliesToCategories,
-        freeShipping: data.freeShipping ?? (data.type === 'FREE_SHIPPING'),
-      },
-    })
+    const newId = crypto.randomUUID()
+    const created = await queryOne<any>(
+      `INSERT INTO "Coupon" (id, code, description, type, value, "minOrder", "maxDiscount", "usageLimit", "perCustomerLimit", active, "startsAt", "endsAt", "appliesToProducts", "appliesToCategories", "freeShipping", "createdAt", "updatedAt")
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, NOW(), NOW())
+       RETURNING id, code, type, value`,
+      [
+        newId,
+        data.code.toUpperCase(),
+        data.description ?? null,
+        data.type,
+        data.value,
+        data.minOrder ?? null,
+        data.maxDiscount ?? null,
+        data.usageLimit ?? null,
+        data.perCustomerLimit ?? null,
+        data.active ?? true,
+        data.startsAt ? new Date(data.startsAt) : null,
+        data.endsAt ? new Date(data.endsAt) : null,
+        data.appliesToProducts ?? null,
+        data.appliesToCategories ?? null,
+        data.freeShipping ?? (data.type === 'FREE_SHIPPING'),
+      ],
+    )
     await auditLog({
       actorId: user.id,
       action: 'coupon.create',
       entityType: 'Coupon',
       entityId: created.id,
-      after: { code: created.code, type: created.type, value: created.value },
-      description: `Created coupon "${created.code}" (${created.type} ${created.value})`,
+      after: { code: created.code, type: created.type, value: num(created.value) },
+      description: `Created coupon "${created.code}" (${created.type} ${num(created.value)})`,
     })
     revalidatePath('/admin/coupons')
     return { ok: true, id: created.id }
@@ -613,27 +608,28 @@ export async function adminUpdateCoupon(id: string, input: Record<string, any>) 
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid input' }
   const data = parsed.data
   try {
-    const before = await (await getDb()).coupon.findUnique({ where: { id } })
+    const before = await queryOne<any>(`SELECT * FROM "Coupon" WHERE id = $1`, [id])
     if (!before) return { ok: false, error: 'Coupon not found' }
-    await (await getDb()).coupon.update({
-      where: { id },
-      data: {
-        code: data.code.toUpperCase(),
-        description: data.description,
-        type: data.type,
-        value: data.value,
-        minOrder: data.minOrder,
-        maxDiscount: data.maxDiscount,
-        usageLimit: data.usageLimit,
-        perCustomerLimit: data.perCustomerLimit,
-        active: data.active ?? true,
-        startsAt: data.startsAt ? new Date(data.startsAt) : null,
-        endsAt: data.endsAt ? new Date(data.endsAt) : null,
-        appliesToProducts: data.appliesToProducts,
-        appliesToCategories: data.appliesToCategories,
-        freeShipping: data.freeShipping ?? (data.type === 'FREE_SHIPPING'),
-      },
-    })
+    await query(
+      `UPDATE "Coupon" SET code = $1, description = $2, type = $3, value = $4, "minOrder" = $5, "maxDiscount" = $6, "usageLimit" = $7, "perCustomerLimit" = $8, active = $9, "startsAt" = $10, "endsAt" = $11, "appliesToProducts" = $12, "appliesToCategories" = $13, "freeShipping" = $14, "updatedAt" = NOW() WHERE id = $15`,
+      [
+        data.code.toUpperCase(),
+        data.description ?? null,
+        data.type,
+        data.value,
+        data.minOrder ?? null,
+        data.maxDiscount ?? null,
+        data.usageLimit ?? null,
+        data.perCustomerLimit ?? null,
+        data.active ?? true,
+        data.startsAt ? new Date(data.startsAt) : null,
+        data.endsAt ? new Date(data.endsAt) : null,
+        data.appliesToProducts ?? null,
+        data.appliesToCategories ?? null,
+        data.freeShipping ?? (data.type === 'FREE_SHIPPING'),
+        id,
+      ],
+    )
     await auditLog({
       actorId: user.id,
       action: 'coupon.update',
@@ -653,9 +649,9 @@ export async function adminUpdateCoupon(id: string, input: Record<string, any>) 
 export async function adminDeleteCoupon(id: string) {
   const user = await requireStaffWithPermission('coupon.manage')
   try {
-    const c = await (await getDb()).coupon.findUnique({ where: { id }, select: { code: true } })
+    const c = await queryOne<any>(`SELECT code FROM "Coupon" WHERE id = $1`, [id])
     if (!c) return { ok: false, error: 'Coupon not found' }
-    await (await getDb()).coupon.delete({ where: { id } })
+    await query(`DELETE FROM "Coupon" WHERE id = $1`, [id])
     await auditLog({
       actorId: user.id,
       action: 'coupon.delete',
@@ -682,58 +678,66 @@ export async function adminModerateReview(
 ) {
   const user = await requireStaffWithPermission('review.moderate')
   try {
-    const review = await (await getDb()).review.findUnique({
-      where: { id: reviewId },
-      include: { product: { select: { name: true } } },
-    })
+    const review = await queryOne<any>(
+      `SELECT r.id, r.title, r."authorName", r.rating, p.name AS "productName" FROM "Review" r
+       JOIN "Product" p ON p.id = r."productId"
+       WHERE r.id = $1`,
+      [reviewId],
+    )
     if (!review) return { ok: false, error: 'Review not found' }
 
-    const updateData: any = {}
+    const updateParts: string[] = []
+    const updateParams: any[] = []
+    let idx = 1
     let descAction = ''
     switch (action) {
       case 'approve':
-        updateData.published = true
-        updateData.rejected = false
+        updateParts.push(`published = $${idx++}`, `rejected = $${idx++}`)
+        updateParams.push(true, false)
         descAction = 'approved'
         break
       case 'reject':
-        updateData.published = false
-        updateData.rejected = true
+        updateParts.push(`published = $${idx++}`, `rejected = $${idx++}`)
+        updateParams.push(false, true)
         descAction = 'rejected'
         break
       case 'hide':
-        updateData.published = false
+        updateParts.push(`published = $${idx++}`)
+        updateParams.push(false)
         descAction = 'hidden'
         break
       case 'verify':
-        updateData.verified = true
+        updateParts.push(`verified = $${idx++}`)
+        updateParams.push(true)
         descAction = 'verified'
         break
       case 'delete':
-        await (await getDb()).review.delete({ where: { id: reviewId } })
+        await query(`DELETE FROM "Review" WHERE id = $1`, [reviewId])
         await auditLog({
           actorId: user.id,
           action: 'review.delete',
           entityType: 'Review',
           entityId: reviewId,
-          description: `Deleted review on "${review.product.name}" (rating ${review.rating})`,
+          description: `Deleted review on "${review.productName}" (rating ${num(review.rating)})`,
         })
         revalidatePath('/admin/reviews')
         return { ok: true }
     }
     if (reply !== undefined) {
-      updateData.reply = reply
-      updateData.replyAuthorId = user.id
-      updateData.repliedAt = new Date()
+      updateParts.push(`reply = $${idx++}`, `"replyAuthorId" = $${idx++}`, `"repliedAt" = $${idx++}`)
+      updateParams.push(reply, user.id, new Date())
     }
-
-    await (await getDb()).review.update({ where: { id: reviewId }, data: updateData })
+    if (updateParts.length > 0) {
+      updateParts.push(`"updatedAt" = NOW()`)
+      updateParams.push(reviewId)
+      await query(`UPDATE "Review" SET ${updateParts.join(', ')} WHERE id = $${idx}`, updateParams)
+    }
     await auditLog({
       actorId: user.id,
       action: `review.${descAction}`,
       entityType: 'Review',
       entityId: reviewId,
-      description: `${descAction.charAt(0).toUpperCase() + descAction.slice(1)} review on "${review.product.name}" (rating ${review.rating})`,
+      description: `${descAction.charAt(0).toUpperCase() + descAction.slice(1)} review on "${review.productName}" (rating ${num(review.rating)})`,
     })
     revalidatePath('/admin/reviews')
     return { ok: true }
@@ -759,14 +763,13 @@ export async function adminCreateShippingZone(input: Record<string, any>) {
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid input' }
   const data = parsed.data
   try {
-    const created = await (await getDb()).shippingZone.create({
-      data: {
-        name: data.name,
-        states: data.states,
-        countries: data.countries,
-        active: data.active ?? true,
-      },
-    })
+    const newId = crypto.randomUUID()
+    const created = await queryOne<any>(
+      `INSERT INTO "ShippingZone" (id, name, states, countries, active, "createdAt", "updatedAt")
+       VALUES ($1, $2, $3, $4, $5, NOW(), NOW())
+       RETURNING id, name`,
+      [newId, data.name, data.states, data.countries ?? null, data.active ?? true],
+    )
     await auditLog({
       actorId: user.id,
       action: 'shipping_zone.create',
@@ -788,17 +791,12 @@ export async function adminUpdateShippingZone(id: string, input: Record<string, 
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid input' }
   const data = parsed.data
   try {
-    const before = await (await getDb()).shippingZone.findUnique({ where: { id } })
+    const before = await queryOne<any>(`SELECT * FROM "ShippingZone" WHERE id = $1`, [id])
     if (!before) return { ok: false, error: 'Zone not found' }
-    await (await getDb()).shippingZone.update({
-      where: { id },
-      data: {
-        name: data.name,
-        states: data.states,
-        countries: data.countries,
-        active: data.active ?? true,
-      },
-    })
+    await query(
+      `UPDATE "ShippingZone" SET name = $1, states = $2, countries = $3, active = $4, "updatedAt" = NOW() WHERE id = $5`,
+      [data.name, data.states, data.countries ?? null, data.active ?? true, id],
+    )
     await auditLog({
       actorId: user.id,
       action: 'shipping_zone.update',
@@ -818,9 +816,9 @@ export async function adminUpdateShippingZone(id: string, input: Record<string, 
 export async function adminDeleteShippingZone(id: string) {
   const user = await requireStaffWithPermission('shipping.manage')
   try {
-    const zone = await (await getDb()).shippingZone.findUnique({ where: { id }, select: { name: true } })
+    const zone = await queryOne<any>(`SELECT name FROM "ShippingZone" WHERE id = $1`, [id])
     if (!zone) return { ok: false, error: 'Zone not found' }
-    await (await getDb()).shippingZone.delete({ where: { id } })
+    await query(`DELETE FROM "ShippingZone" WHERE id = $1`, [id])
     await auditLog({
       actorId: user.id,
       action: 'shipping_zone.delete',
@@ -856,28 +854,33 @@ export async function adminCreateShippingMethod(input: Record<string, any>) {
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid input' }
   const data = parsed.data
   try {
-    const created = await (await getDb()).shippingMethod.create({
-      data: {
-        zoneId: data.zoneId,
-        name: data.name,
-        description: data.description,
-        carrier: data.carrier,
-        baseCost: data.baseCost,
-        perKgCost: data.perKgCost ?? 0,
-        perItemCost: data.perItemCost ?? 0,
-        freeThreshold: data.freeThreshold,
-        estimatedDaysMin: data.estimatedDaysMin,
-        estimatedDaysMax: data.estimatedDaysMax,
-        active: data.active ?? true,
-      },
-    })
+    const newId = crypto.randomUUID()
+    const created = await queryOne<any>(
+      `INSERT INTO "ShippingMethod" (id, "zoneId", name, description, carrier, "baseCost", "perKgCost", "perItemCost", "freeThreshold", "estimatedDaysMin", "estimatedDaysMax", active, "createdAt", "updatedAt")
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, NOW(), NOW())
+       RETURNING id, name, "baseCost"`,
+      [
+        newId,
+        data.zoneId,
+        data.name,
+        data.description ?? null,
+        data.carrier ?? null,
+        data.baseCost,
+        data.perKgCost ?? 0,
+        data.perItemCost ?? 0,
+        data.freeThreshold ?? null,
+        data.estimatedDaysMin ?? null,
+        data.estimatedDaysMax ?? null,
+        data.active ?? true,
+      ],
+    )
     await auditLog({
       actorId: user.id,
       action: 'shipping_method.create',
       entityType: 'ShippingMethod',
       entityId: created.id,
-      after: { name: created.name, baseCost: created.baseCost },
-      description: `Created shipping method "${created.name}" (₦${created.baseCost})`,
+      after: { name: created.name, baseCost: num(created.baseCost) },
+      description: `Created shipping method "${created.name}" (₦${num(created.baseCost)})`,
     })
     revalidatePath('/admin/shipping')
     return { ok: true, id: created.id }
@@ -892,23 +895,24 @@ export async function adminUpdateShippingMethod(id: string, input: Record<string
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid input' }
   const data = parsed.data
   try {
-    const before = await (await getDb()).shippingMethod.findUnique({ where: { id } })
+    const before = await queryOne<any>(`SELECT * FROM "ShippingMethod" WHERE id = $1`, [id])
     if (!before) return { ok: false, error: 'Method not found' }
-    await (await getDb()).shippingMethod.update({
-      where: { id },
-      data: {
-        name: data.name,
-        description: data.description,
-        carrier: data.carrier,
-        baseCost: data.baseCost,
-        perKgCost: data.perKgCost ?? 0,
-        perItemCost: data.perItemCost ?? 0,
-        freeThreshold: data.freeThreshold,
-        estimatedDaysMin: data.estimatedDaysMin,
-        estimatedDaysMax: data.estimatedDaysMax,
-        active: data.active ?? true,
-      },
-    })
+    await query(
+      `UPDATE "ShippingMethod" SET name = $1, description = $2, carrier = $3, "baseCost" = $4, "perKgCost" = $5, "perItemCost" = $6, "freeThreshold" = $7, "estimatedDaysMin" = $8, "estimatedDaysMax" = $9, active = $10, "updatedAt" = NOW() WHERE id = $11`,
+      [
+        data.name,
+        data.description ?? null,
+        data.carrier ?? null,
+        data.baseCost,
+        data.perKgCost ?? 0,
+        data.perItemCost ?? 0,
+        data.freeThreshold ?? null,
+        data.estimatedDaysMin ?? null,
+        data.estimatedDaysMax ?? null,
+        data.active ?? true,
+        id,
+      ],
+    )
     await auditLog({
       actorId: user.id,
       action: 'shipping_method.update',
@@ -926,9 +930,9 @@ export async function adminUpdateShippingMethod(id: string, input: Record<string
 export async function adminDeleteShippingMethod(id: string) {
   const user = await requireStaffWithPermission('shipping.manage')
   try {
-    const m = await (await getDb()).shippingMethod.findUnique({ where: { id }, select: { name: true } })
+    const m = await queryOne<any>(`SELECT name FROM "ShippingMethod" WHERE id = $1`, [id])
     if (!m) return { ok: false, error: 'Method not found' }
-    await (await getDb()).shippingMethod.delete({ where: { id } })
+    await query(`DELETE FROM "ShippingMethod" WHERE id = $1`, [id])
     await auditLog({
       actorId: user.id,
       action: 'shipping_method.delete',
@@ -969,31 +973,42 @@ export async function adminCreateCampaign(input: Record<string, any>) {
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid input' }
   const data = parsed.data
   try {
-    const created = await (await getDb()).campaign.create({
-      data: {
-        name: data.name,
-        description: data.description,
-        type: data.type,
-        active: data.active ?? true,
-        startsAt: new Date(data.startsAt),
-        endsAt: new Date(data.endsAt),
-        discountType: data.discountType,
-        discountValue: data.discountValue,
-        appliesToProducts: data.appliesToProducts,
-        appliesToCategories: data.appliesToCategories,
-        audienceTags: data.audienceTags,
-        usageLimit: data.usageLimit,
-        products: data.productIds?.length
-          ? { create: data.productIds.map((pid, i) => ({ productId: pid, displayOrder: i })) }
-          : undefined,
-      },
-    })
+    const newId = crypto.randomUUID()
+    const created = await queryOne<any>(
+      `INSERT INTO "Campaign" (id, name, description, type, active, "startsAt", "endsAt", "discountType", "discountValue", "appliesToProducts", "appliesToCategories", "audienceTags", "usageLimit", "createdAt", "updatedAt")
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, NOW(), NOW())
+       RETURNING id, name, type, "discountValue"`,
+      [
+        newId,
+        data.name,
+        data.description ?? null,
+        data.type,
+        data.active ?? true,
+        new Date(data.startsAt),
+        new Date(data.endsAt),
+        data.discountType,
+        data.discountValue,
+        data.appliesToProducts ?? null,
+        data.appliesToCategories ?? null,
+        data.audienceTags ?? null,
+        data.usageLimit ?? null,
+      ],
+    )
+    // Nested create of CampaignProduct rows
+    if (data.productIds?.length) {
+      for (let i = 0; i < data.productIds.length; i++) {
+        await query(
+          `INSERT INTO "CampaignProduct" (id, "campaignId", "productId", "displayOrder") VALUES ($1, $2, $3, $4)`,
+          [crypto.randomUUID(), created.id, data.productIds[i], i],
+        )
+      }
+    }
     await auditLog({
       actorId: user.id,
       action: 'campaign.create',
       entityType: 'Campaign',
       entityId: created.id,
-      after: { name: created.name, type: created.type, discountValue: created.discountValue },
+      after: { name: created.name, type: created.type, discountValue: num(created.discountValue) },
       description: `Created ${data.type} campaign "${data.name}" (${data.discountType} ${data.discountValue})`,
     })
     revalidatePath('/admin/marketing')
@@ -1009,38 +1024,36 @@ export async function adminUpdateCampaign(id: string, input: Record<string, any>
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid input' }
   const data = parsed.data
   try {
-    const before = await (await getDb()).campaign.findUnique({ where: { id } })
+    const before = await queryOne<any>(`SELECT * FROM "Campaign" WHERE id = $1`, [id])
     if (!before) return { ok: false, error: 'Campaign not found' }
-    await db.$transaction(async (tx) => {
-      await tx.campaign.update({
-        where: { id },
-        data: {
-          name: data.name,
-          description: data.description,
-          type: data.type,
-          active: data.active ?? true,
-          startsAt: new Date(data.startsAt),
-          endsAt: new Date(data.endsAt),
-          discountType: data.discountType,
-          discountValue: data.discountValue,
-          appliesToProducts: data.appliesToProducts,
-          appliesToCategories: data.appliesToCategories,
-          audienceTags: data.audienceTags,
-          usageLimit: data.usageLimit,
-        },
-      })
-      // Sync products
-      await tx.campaignProduct.deleteMany({ where: { campaignId: id } })
-      if (data.productIds?.length) {
-        await tx.campaignProduct.createMany({
-          data: data.productIds.map((pid, i) => ({
-            campaignId: id,
-            productId: pid,
-            displayOrder: i,
-          })),
-        })
+    await query(
+      `UPDATE "Campaign" SET name = $1, description = $2, type = $3, active = $4, "startsAt" = $5, "endsAt" = $6, "discountType" = $7, "discountValue" = $8, "appliesToProducts" = $9, "appliesToCategories" = $10, "audienceTags" = $11, "usageLimit" = $12, "updatedAt" = NOW() WHERE id = $13`,
+      [
+        data.name,
+        data.description ?? null,
+        data.type,
+        data.active ?? true,
+        new Date(data.startsAt),
+        new Date(data.endsAt),
+        data.discountType,
+        data.discountValue,
+        data.appliesToProducts ?? null,
+        data.appliesToCategories ?? null,
+        data.audienceTags ?? null,
+        data.usageLimit ?? null,
+        id,
+      ],
+    )
+    // Sync products: delete existing then insert fresh
+    await query(`DELETE FROM "CampaignProduct" WHERE "campaignId" = $1`, [id])
+    if (data.productIds?.length) {
+      for (let i = 0; i < data.productIds.length; i++) {
+        await query(
+          `INSERT INTO "CampaignProduct" (id, "campaignId", "productId", "displayOrder") VALUES ($1, $2, $3, $4)`,
+          [crypto.randomUUID(), id, data.productIds[i], i],
+        )
       }
-    })
+    }
     await auditLog({
       actorId: user.id,
       action: 'campaign.update',
@@ -1058,9 +1071,9 @@ export async function adminUpdateCampaign(id: string, input: Record<string, any>
 export async function adminDeleteCampaign(id: string) {
   const user = await requireStaffWithPermission('campaign.manage')
   try {
-    const c = await (await getDb()).campaign.findUnique({ where: { id }, select: { name: true, type: true } })
+    const c = await queryOne<any>(`SELECT name, type FROM "Campaign" WHERE id = $1`, [id])
     if (!c) return { ok: false, error: 'Campaign not found' }
-    await (await getDb()).campaign.delete({ where: { id } })
+    await query(`DELETE FROM "Campaign" WHERE id = $1`, [id])
     await auditLog({
       actorId: user.id,
       action: 'campaign.delete',
@@ -1098,19 +1111,24 @@ export async function adminCreateBanner(input: Record<string, any>) {
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid input' }
   const data = parsed.data
   try {
-    const created = await (await getDb()).promotionalBanner.create({
-      data: {
-        title: data.title,
-        subtitle: data.subtitle,
-        image: data.image,
-        ctaText: data.ctaText,
-        ctaHref: data.ctaHref,
-        active: data.active ?? true,
-        order: data.order ?? 0,
-        startsAt: data.startsAt ? new Date(data.startsAt) : null,
-        endsAt: data.endsAt ? new Date(data.endsAt) : null,
-      },
-    })
+    const newId = crypto.randomUUID()
+    const created = await queryOne<any>(
+      `INSERT INTO "PromotionalBanner" (id, title, subtitle, image, "ctaText", "ctaHref", active, "order", "startsAt", "endsAt", "createdAt", "updatedAt")
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW(), NOW())
+       RETURNING id, title`,
+      [
+        newId,
+        data.title,
+        data.subtitle ?? null,
+        data.image ?? null,
+        data.ctaText ?? null,
+        data.ctaHref ?? null,
+        data.active ?? true,
+        data.order ?? 0,
+        data.startsAt ? new Date(data.startsAt) : null,
+        data.endsAt ? new Date(data.endsAt) : null,
+      ],
+    )
     await auditLog({
       actorId: user.id,
       action: 'banner.create',
@@ -1131,22 +1149,23 @@ export async function adminUpdateBanner(id: string, input: Record<string, any>) 
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid input' }
   const data = parsed.data
   try {
-    const before = await (await getDb()).promotionalBanner.findUnique({ where: { id } })
+    const before = await queryOne<any>(`SELECT * FROM "PromotionalBanner" WHERE id = $1`, [id])
     if (!before) return { ok: false, error: 'Banner not found' }
-    await (await getDb()).promotionalBanner.update({
-      where: { id },
-      data: {
-        title: data.title,
-        subtitle: data.subtitle,
-        image: data.image,
-        ctaText: data.ctaText,
-        ctaHref: data.ctaHref,
-        active: data.active ?? true,
-        order: data.order ?? 0,
-        startsAt: data.startsAt ? new Date(data.startsAt) : null,
-        endsAt: data.endsAt ? new Date(data.endsAt) : null,
-      },
-    })
+    await query(
+      `UPDATE "PromotionalBanner" SET title = $1, subtitle = $2, image = $3, "ctaText" = $4, "ctaHref" = $5, active = $6, "order" = $7, "startsAt" = $8, "endsAt" = $9, "updatedAt" = NOW() WHERE id = $10`,
+      [
+        data.title,
+        data.subtitle ?? null,
+        data.image ?? null,
+        data.ctaText ?? null,
+        data.ctaHref ?? null,
+        data.active ?? true,
+        data.order ?? 0,
+        data.startsAt ? new Date(data.startsAt) : null,
+        data.endsAt ? new Date(data.endsAt) : null,
+        id,
+      ],
+    )
     await auditLog({
       actorId: user.id,
       action: 'banner.update',
@@ -1164,9 +1183,9 @@ export async function adminUpdateBanner(id: string, input: Record<string, any>) 
 export async function adminDeleteBanner(id: string) {
   const user = await requireStaffWithPermission('banner.manage')
   try {
-    const b = await (await getDb()).promotionalBanner.findUnique({ where: { id }, select: { title: true } })
+    const b = await queryOne<any>(`SELECT title FROM "PromotionalBanner" WHERE id = $1`, [id])
     if (!b) return { ok: false, error: 'Banner not found' }
-    await (await getDb()).promotionalBanner.delete({ where: { id } })
+    await query(`DELETE FROM "PromotionalBanner" WHERE id = $1`, [id])
     await auditLog({
       actorId: user.id,
       action: 'banner.delete',
@@ -1195,15 +1214,13 @@ export async function adminCreateFaq(input: Record<string, any>) {
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid input' }
   const data = parsed.data
   try {
-    const created = await (await getDb()).fAQ.create({
-      data: {
-        question: data.question,
-        answer: data.answer,
-        category: data.category,
-        order: data.order ?? 0,
-        published: data.published ?? true,
-      },
-    })
+    const newId = crypto.randomUUID()
+    const created = await queryOne<any>(
+      `INSERT INTO "FAQ" (id, question, answer, category, "order", published, "createdAt", "updatedAt")
+       VALUES ($1, $2, $3, $4, $5, $6, NOW(), NOW())
+       RETURNING id`,
+      [newId, data.question, data.answer, data.category, data.order ?? 0, data.published ?? true],
+    )
     await auditLog({
       actorId: user.id,
       action: 'faq.create',
@@ -1224,16 +1241,10 @@ export async function adminUpdateFaq(id: string, input: Record<string, any>) {
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid input' }
   const data = parsed.data
   try {
-    await (await getDb()).fAQ.update({
-      where: { id },
-      data: {
-        question: data.question,
-        answer: data.answer,
-        category: data.category,
-        order: data.order ?? 0,
-        published: data.published ?? true,
-      },
-    })
+    await query(
+      `UPDATE "FAQ" SET question = $1, answer = $2, category = $3, "order" = $4, published = $5, "updatedAt" = NOW() WHERE id = $6`,
+      [data.question, data.answer, data.category, data.order ?? 0, data.published ?? true, id],
+    )
     await auditLog({
       actorId: user.id,
       action: 'faq.update',
@@ -1251,7 +1262,7 @@ export async function adminUpdateFaq(id: string, input: Record<string, any>) {
 export async function adminDeleteFaq(id: string) {
   const user = await requireStaffWithPermission('faq.manage')
   try {
-    await (await getDb()).fAQ.delete({ where: { id } })
+    await query(`DELETE FROM "FAQ" WHERE id = $1`, [id])
     await auditLog({
       actorId: user.id,
       action: 'faq.delete',
@@ -1273,7 +1284,7 @@ export async function adminDeleteFaq(id: string) {
 export async function adminMarkNotificationRead(id: string) {
   await requireStaff()
   try {
-    await (await getDb()).notification.update({ where: { id }, data: { read: true } })
+    await query(`UPDATE "Notification" SET read = true WHERE id = $1`, [id])
     return { ok: true }
   } catch (e: any) {
     return { ok: false, error: e?.message }
@@ -1283,10 +1294,7 @@ export async function adminMarkNotificationRead(id: string) {
 export async function adminMarkAllNotificationsRead() {
   const user = await requireStaff()
   try {
-    await (await getDb()).notification.updateMany({
-      where: { recipientId: user.id, read: false },
-      data: { read: true },
-    })
+    await query(`UPDATE "Notification" SET read = true WHERE "recipientId" = $1 AND read = false`, [user.id])
     revalidatePath('/admin/notifications')
     return { ok: true }
   } catch (e: any) {
@@ -1297,7 +1305,7 @@ export async function adminMarkAllNotificationsRead() {
 export async function adminDeleteNotification(id: string) {
   await requireStaff()
   try {
-    await (await getDb()).notification.delete({ where: { id } })
+    await query(`DELETE FROM "Notification" WHERE id = $1`, [id])
     revalidatePath('/admin/notifications')
     return { ok: true }
   } catch (e: any) {
@@ -1318,21 +1326,23 @@ async function createSystemNotifications(input: {
 }) {
   try {
     // Notify all staff (any non-CUSTOMER user) — they all have notification.view
-    const staff = await (await getDb()).user.findMany({
-      where: { role: { not: 'CUSTOMER' }, active: true },
-      select: { id: true },
-    })
+    const staff = await query<any>(`SELECT id FROM "User" WHERE role <> 'CUSTOMER' AND active = true`)
     if (staff.length === 0) return
-    await (await getDb()).notification.createMany({
-      data: staff.map((s) => ({
-        recipientId: s.id,
-        type: input.type,
-        title: input.title,
-        body: input.body,
-        link: input.link,
-        metadata: input.metadata ? JSON.stringify(input.metadata) : null,
-      })),
-    })
+    for (const s of staff) {
+      await query(
+        `INSERT INTO "Notification" (id, "recipientId", type, title, body, link, read, metadata, "createdAt", "updatedAt")
+         VALUES ($1, $2, $3, $4, $5, $6, false, $7, NOW(), NOW())`,
+        [
+          crypto.randomUUID(),
+          s.id,
+          input.type,
+          input.title,
+          input.body ?? null,
+          input.link ?? null,
+          input.metadata ? JSON.stringify(input.metadata) : null,
+        ],
+      )
+    }
   } catch (e) {
     console.error('[createSystemNotifications] failed:', e)
   }
@@ -1359,22 +1369,18 @@ export async function adminCreateStaff(input: Record<string, any>) {
   const data = parsed.data
   try {
     // Check for existing email
-    const existing = await (await getDb()).user.findUnique({ where: { email: data.email.toLowerCase() } })
+    const existing = await queryOne<any>(`SELECT id FROM "User" WHERE email = $1`, [data.email.toLowerCase()])
     if (existing) return { ok: false, error: 'A user with that email already exists' }
 
     const bcrypt = await import('bcryptjs')
     const passwordHash = await bcrypt.hash(data.password, 10)
-    const created = await (await getDb()).user.create({
-      data: {
-        email: data.email.toLowerCase(),
-        name: data.name,
-        passwordHash,
-        role: data.role,
-        phone: data.phone,
-        jobTitle: data.jobTitle,
-        department: data.department,
-      },
-    })
+    const newId = crypto.randomUUID()
+    const created = await queryOne<any>(
+      `INSERT INTO "User" (id, email, name, "passwordHash", role, phone, "jobTitle", department, active, "createdAt", "updatedAt")
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, true, NOW(), NOW())
+       RETURNING id, name, email, role`,
+      [newId, data.email.toLowerCase(), data.name, passwordHash, data.role, data.phone ?? null, data.jobTitle ?? null, data.department ?? null],
+    )
     await auditLog({
       actorId: user.id,
       action: 'staff.create',
@@ -1393,7 +1399,7 @@ export async function adminCreateStaff(input: Record<string, any>) {
 export async function adminUpdateStaff(id: string, input: Record<string, any>) {
   const user = await requireSuperAdmin()
   try {
-    const before = await (await getDb()).user.findUnique({ where: { id } })
+    const before = await queryOne<any>(`SELECT name, role, active, email FROM "User" WHERE id = $1`, [id])
     if (!before) return { ok: false, error: 'Staff not found' }
 
     const data: any = {
@@ -1409,7 +1415,12 @@ export async function adminUpdateStaff(id: string, input: Record<string, any>) {
       const bcrypt = await import('bcryptjs')
       data.passwordHash = await bcrypt.hash(input.password, 10)
     }
-    await (await getDb()).user.update({ where: { id }, data })
+    const keys = Object.keys(data)
+    const setParts = keys.map((k, i) => `"${k}" = $${i + 1}`)
+    const params = keys.map((k) => data[k])
+    setParts.push(`"updatedAt" = NOW()`)
+    params.push(id)
+    await query(`UPDATE "User" SET ${setParts.join(', ')} WHERE id = $${params.length}`, params)
     await auditLog({
       actorId: user.id,
       action: 'staff.update',
@@ -1430,10 +1441,10 @@ export async function adminDeleteStaff(id: string) {
   const user = await requireSuperAdmin()
   try {
     if (id === user.id) return { ok: false, error: 'You cannot delete yourself' }
-    const s = await (await getDb()).user.findUnique({ where: { id }, select: { name: true, email: true, role: true } })
+    const s = await queryOne<any>(`SELECT name, email, role FROM "User" WHERE id = $1`, [id])
     if (!s) return { ok: false, error: 'Staff not found' }
     // Disable rather than hard delete to preserve audit history
-    await (await getDb()).user.update({ where: { id }, data: { active: false, role: 'CUSTOMER' } })
+    await query(`UPDATE "User" SET active = false, role = 'CUSTOMER', "updatedAt" = NOW() WHERE id = $1`, [id])
     await auditLog({
       actorId: user.id,
       action: 'staff.disable',
@@ -1455,15 +1466,13 @@ export async function adminInviteStaff(input: Record<string, any>) {
     const token = randomUUID()
     const expiresAt = new Date()
     expiresAt.setDate(expiresAt.getDate() + 7)
-    const invite = await (await getDb()).staffInvite.create({
-      data: {
-        email: input.email.toLowerCase(),
-        role: input.role,
-        token,
-        invitedById: user.id,
-        expiresAt,
-      },
-    })
+    const newId = crypto.randomUUID()
+    const invite = await queryOne<any>(
+      `INSERT INTO "StaffInvite" (id, email, role, token, "invitedById", "expiresAt", "createdAt")
+       VALUES ($1, $2, $3, $4, $5, $6, NOW())
+       RETURNING id`,
+      [newId, input.email.toLowerCase(), input.role, token, user.id, expiresAt],
+    )
     await auditLog({
       actorId: user.id,
       action: 'staff.invite',
@@ -1485,18 +1494,19 @@ export async function adminInviteStaff(input: Record<string, any>) {
 export async function adminUpdateCustomer(id: string, input: Record<string, any>) {
   const user = await requireStaffWithPermission('customer.update')
   try {
-    const before = await (await getDb()).user.findUnique({ where: { id } })
+    const before = await queryOne<any>(`SELECT name, email, phone, tags FROM "User" WHERE id = $1`, [id])
     if (!before) return { ok: false, error: 'Customer not found' }
-    await (await getDb()).user.update({
-      where: { id },
-      data: {
-        name: input.name,
-        phone: input.phone,
-        whatsappNumber: input.whatsappNumber,
-        tags: input.tags,
-        notes: input.notes,
-      },
-    })
+    await query(
+      `UPDATE "User" SET name = $1, phone = $2, "whatsappNumber" = $3, tags = $4, notes = $5, "updatedAt" = NOW() WHERE id = $6`,
+      [
+        input.name,
+        input.phone ?? null,
+        input.whatsappNumber ?? null,
+        input.tags ?? null,
+        input.notes ?? null,
+        id,
+      ],
+    )
     await auditLog({
       actorId: user.id,
       action: 'customer.update',
@@ -1517,10 +1527,10 @@ export async function adminUpdateCustomer(id: string, input: Record<string, any>
 export async function adminToggleCustomerActive(id: string) {
   const user = await requireStaffWithPermission('customer.disable')
   try {
-    const before = await (await getDb()).user.findUnique({ where: { id }, select: { name: true, email: true, active: true } })
+    const before = await queryOne<any>(`SELECT name, email, active FROM "User" WHERE id = $1`, [id])
     if (!before) return { ok: false, error: 'Customer not found' }
     const next = !before.active
-    await (await getDb()).user.update({ where: { id }, data: { active: next } })
+    await query(`UPDATE "User" SET active = $1, "updatedAt" = NOW() WHERE id = $2`, [next, id])
     await auditLog({
       actorId: user.id,
       action: next ? 'customer.enable' : 'customer.disable',
@@ -1541,14 +1551,13 @@ export async function adminToggleCustomerActive(id: string) {
 export async function adminCreateCustomerNote(customerId: string, body: string, pinned: boolean = false) {
   const user = await requireStaffWithPermission('customer.note')
   try {
-    const note = await (await getDb()).customerNote.create({
-      data: {
-        customerId,
-        authorId: user.id,
-        body,
-        pinned,
-      },
-    })
+    const newId = crypto.randomUUID()
+    const note = await queryOne<any>(
+      `INSERT INTO "CustomerNote" (id, "customerId", "authorId", body, pinned, "createdAt", "updatedAt")
+       VALUES ($1, $2, $3, $4, $5, NOW(), NOW())
+       RETURNING id`,
+      [newId, customerId, user.id, body, pinned],
+    )
     await auditLog({
       actorId: user.id,
       action: 'customer.note',
@@ -1567,9 +1576,9 @@ export async function adminCreateCustomerNote(customerId: string, body: string, 
 export async function adminDeleteCustomerNote(id: string) {
   await requireStaffWithPermission('customer.note')
   try {
-    const note = await (await getDb()).customerNote.findUnique({ where: { id } })
+    const note = await queryOne<any>(`SELECT "customerId" FROM "CustomerNote" WHERE id = $1`, [id])
     if (!note) return { ok: false, error: 'Note not found' }
-    await (await getDb()).customerNote.delete({ where: { id } })
+    await query(`DELETE FROM "CustomerNote" WHERE id = $1`, [id])
     revalidatePath(`/admin/customers/${note.customerId}`)
     return { ok: true }
   } catch (e: any) {
@@ -1604,11 +1613,31 @@ export async function adminBulkProductAction(
 
     if (action === 'delete') {
       // Batch delete
-      const r = await (await getDb()).product.deleteMany({ where: { id: { in: productIds } } })
-      updated = r.count
+      const r = await query<any>(`DELETE FROM "Product" WHERE id = ANY($1::text[]) RETURNING id`, [productIds])
+      updated = r.length
     } else {
-      const r = await (await getDb()).product.updateMany({ where: { id: { in: productIds } }, data: updateData })
-      updated = r.count
+      const setParts: string[] = []
+      const params: any[] = []
+      let idx = 1
+      if (updateData.published !== undefined) {
+        setParts.push(`published = $${idx++}`)
+        params.push(updateData.published)
+      }
+      if (updateData.featured !== undefined) {
+        setParts.push(`featured = $${idx++}`)
+        params.push(updateData.featured)
+      }
+      if (updateData.status !== undefined) {
+        setParts.push(`status = $${idx++}`)
+        params.push(updateData.status)
+      }
+      setParts.push(`"updatedAt" = NOW()`)
+      params.push(productIds)
+      const r = await query<any>(
+        `UPDATE "Product" SET ${setParts.join(', ')} WHERE id = ANY($${idx}::text[]) RETURNING id`,
+        params,
+      )
+      updated = r.length
     }
 
     await auditLog({
@@ -1636,20 +1665,23 @@ export async function adminUpdateOrderTracking(
 ) {
   const user = await requireStaffWithPermission('order.update_tracking')
   try {
-    const before = await (await getDb()).order.findUnique({
-      where: { id: orderId },
-      select: { orderNumber: true, trackingNumber: true, carrier: true, internalNotes: true, email: true, customerName: true },
-    })
+    const before = await queryOne<any>(
+      `SELECT "orderNumber", "trackingNumber", carrier, "internalNotes", email, "customerName" FROM "Order" WHERE id = $1`,
+      [orderId],
+    )
     if (!before) return { ok: false, error: 'Order not found' }
-    await (await getDb()).order.update({
-      where: { id: orderId },
-      data: {
-        ...(tracking.trackingNumber !== undefined ? { trackingNumber: tracking.trackingNumber } : {}),
-        ...(tracking.trackingUrl !== undefined ? { trackingUrl: tracking.trackingUrl } : {}),
-        ...(tracking.carrier !== undefined ? { carrier: tracking.carrier } : {}),
-        ...(tracking.internalNote !== undefined ? { internalNotes: tracking.internalNote } : {}),
-      },
-    })
+    const setParts: string[] = []
+    const params: any[] = []
+    let idx = 1
+    if (tracking.trackingNumber !== undefined) { setParts.push(`"trackingNumber" = $${idx++}`); params.push(tracking.trackingNumber) }
+    if (tracking.trackingUrl !== undefined) { setParts.push(`"trackingUrl" = $${idx++}`); params.push(tracking.trackingUrl) }
+    if (tracking.carrier !== undefined) { setParts.push(`carrier = $${idx++}`); params.push(tracking.carrier) }
+    if (tracking.internalNote !== undefined) { setParts.push(`"internalNotes" = $${idx++}`); params.push(tracking.internalNote) }
+    if (setParts.length > 0) {
+      setParts.push(`"updatedAt" = NOW()`)
+      params.push(orderId)
+      await query(`UPDATE "Order" SET ${setParts.join(', ')} WHERE id = $${idx}`, params)
+    }
     await auditLog({
       actorId: user.id,
       action: 'order.update_tracking',
@@ -1664,12 +1696,11 @@ export async function adminUpdateOrderTracking(
     // (editing an internal note must not email the customer) ──
     if (tracking.trackingNumber && tracking.trackingNumber !== before.trackingNumber) {
       try {
-        const fullOrder = await (await getDb()).order.findUnique({
-          where: { id: orderId },
-          include: { items: true },
-        })
+        const fullOrder = await queryOne<any>(`SELECT * FROM "Order" WHERE id = $1`, [orderId])
         if (fullOrder) {
-          const settings = await (await getDb()).adminSettings.findUnique({ where: { id: 'singleton' } })
+          const items = await query<any>(`SELECT * FROM "OrderItem" WHERE "orderId" = $1`, [orderId])
+          fullOrder.items = items
+          const settings = await queryOne<any>(`SELECT * FROM "AdminSettings" WHERE id = 'singleton'`)
           await sendTrackingUpdate(
             fullOrder as unknown as EmailOrder,
             {
@@ -1712,14 +1743,19 @@ export async function adminRefundOrder(input: Record<string, any>) {
   const data = parsed.data
 
   try {
-    const order = await (await getDb()).order.findUnique({
-      where: { id: data.orderId },
-      include: {
-        payments: { where: { status: 'SUCCESS' } },
-        refunds: { where: { status: { in: ['SUCCESS', 'PARTIAL', 'PENDING'] } } },
-      },
-    })
+    const order = await queryOne<any>(`SELECT * FROM "Order" WHERE id = $1`, [data.orderId])
     if (!order) return { ok: false, error: 'Order not found' }
+
+    const payments = await query<any>(
+      `SELECT * FROM "Payment" WHERE "orderId" = $1 AND status = 'SUCCESS'`,
+      [order.id],
+    )
+    const refunds = await query<any>(
+      `SELECT amount FROM "Refund" WHERE "orderId" = $1 AND status IN ('SUCCESS', 'PARTIAL', 'PENDING')`,
+      [order.id],
+    )
+    order.payments = payments
+    order.refunds = refunds
 
     const successfulPayment = order.payments[0]
     if (!successfulPayment) {
@@ -1727,12 +1763,12 @@ export async function adminRefundOrder(input: Record<string, any>) {
     }
 
     // Sum already-refunded amounts
-    const alreadyRefunded = order.refunds.reduce((s, r) => s + r.amount, 0)
-    const refundableMax = order.total - alreadyRefunded
+    const alreadyRefunded = order.refunds.reduce((s: number, r: any) => s + num(r.amount), 0)
+    const refundableMax = num(order.total) - alreadyRefunded
     if (data.amount > refundableMax) {
       return { ok: false, error: `Cannot refund more than ${refundableMax.toFixed(2)} (total minus already-refunded)` }
     }
-    if (data.amount > order.total) {
+    if (data.amount > num(order.total)) {
       return { ok: false, error: 'Refund cannot exceed order total' }
     }
 
@@ -1749,19 +1785,23 @@ export async function adminRefundOrder(input: Record<string, any>) {
 
     if (!gatewayResp || !gatewayResp.status) {
       // Record failed refund attempt
-      const failed = await (await getDb()).refund.create({
-        data: {
-          orderId: order.id,
-          reference: refundReference,
-          amount: data.amount,
-          reason: data.reason,
-          note: data.note,
-          status: 'FAILED',
-          authorId: user.id,
-          items: data.items,
-          rawResponse: gatewayResp ? JSON.stringify(gatewayResp) : 'no response',
-        },
-      })
+      const failed = await queryOne<any>(
+        `INSERT INTO "Refund" (id, "orderId", reference, amount, reason, note, status, "authorId", items, "rawResponse", "createdAt", "updatedAt")
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW(), NOW())
+         RETURNING id`,
+        [
+          crypto.randomUUID(),
+          order.id,
+          refundReference,
+          data.amount,
+          data.reason,
+          data.note ?? null,
+          'FAILED',
+          user.id,
+          data.items ?? null,
+          gatewayResp ? JSON.stringify(gatewayResp) : 'no response',
+        ],
+      )
       await auditLog({
         actorId: user.id,
         action: 'order.refund_failed',
@@ -1780,69 +1820,69 @@ export async function adminRefundOrder(input: Record<string, any>) {
     }
 
     // Refund succeeded — record + update order + update inventory if full refund
-    const isFull = data.amount + alreadyRefunded >= order.total
-    const refundRecord = await (await getDb()).refund.create({
-      data: {
-        orderId: order.id,
-        reference: refundReference,
-        amount: data.amount,
-        reason: data.reason,
-        note: data.note,
-        status: gatewayResp.data.status === 'processed' ? 'SUCCESS' : 'PENDING',
-        authorId: user.id,
-        gatewayReference: gatewayResp.data.refund_reference,
-        rawResponse: JSON.stringify(gatewayResp),
-        processedAt: gatewayResp.data.status === 'processed' ? new Date() : null,
-        items: data.items,
-      },
-    })
+    const isFull = data.amount + alreadyRefunded >= num(order.total)
+    const refundStatus = gatewayResp.data.status === 'processed' ? 'SUCCESS' : 'PENDING'
+    const refundRecord = await queryOne<any>(
+      `INSERT INTO "Refund" (id, "orderId", reference, amount, reason, note, status, "authorId", "gatewayReference", "rawResponse", "processedAt", items, "createdAt", "updatedAt")
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, NOW(), NOW())
+       RETURNING id, status`,
+      [
+        crypto.randomUUID(),
+        order.id,
+        refundReference,
+        data.amount,
+        data.reason,
+        data.note ?? null,
+        refundStatus,
+        user.id,
+        gatewayResp.data.refund_reference ?? null,
+        JSON.stringify(gatewayResp),
+        gatewayResp.data.status === 'processed' ? new Date() : null,
+        data.items ?? null,
+      ],
+    )
 
-    await db.$transaction(async (tx) => {
-      // Update order status + payment status
-      const newStatus = isFull ? 'REFUNDED' : 'PARTIALLY_REFUNDED'
-      const newPaymentStatus = isFull ? 'REFUNDED' : 'PARTIALLY_REFUNDED'
-      await tx.order.update({
-        where: { id: order.id },
-        data: {
-          status: newStatus,
-          paymentStatus: newPaymentStatus,
-          // Add a status history entry
-          statusHistory: {
-            create: {
-              status: newStatus,
-              note: `Refund of ₦${data.amount} (${data.reason})`,
-            },
-          },
-        },
-      })
-    })
+    // Update order status + payment status, add a status history entry
+    const newStatus = isFull ? 'REFUNDED' : 'PARTIALLY_REFUNDED'
+    const newPaymentStatus = isFull ? 'REFUNDED' : 'PARTIALLY_REFUNDED'
+    await query(
+      `UPDATE "Order" SET status = $1, "paymentStatus" = $2, "updatedAt" = NOW() WHERE id = $3`,
+      [newStatus, newPaymentStatus, order.id],
+    )
+    await query(
+      `INSERT INTO "OrderStatusHistory" (id, "orderId", status, note, "createdAt")
+       VALUES ($1, $2, $3, $4, NOW())`,
+      [crypto.randomUUID(), order.id, newStatus, `Refund of ₦${data.amount} (${data.reason})`],
+    )
 
     // If full refund, restore stock on all order items
     if (isFull) {
-      const orderItems = await (await getDb()).orderItem.findMany({ where: { orderId: order.id } })
+      const orderItems = await query<any>(`SELECT * FROM "OrderItem" WHERE "orderId" = $1`, [order.id])
       for (const item of orderItems) {
         if (item.variantId) {
-          await (await getDb()).productVariant.update({
-            where: { id: item.variantId },
-            data: { stock: { increment: item.quantity } },
-          })
-          const variant = await (await getDb()).productVariant.findUnique({
-            where: { id: item.variantId },
-            select: { id: true, productId: true, stock: true, size: true },
-          })
+          const variant = await queryOne<any>(
+            `UPDATE "ProductVariant" SET stock = stock + $1, "updatedAt" = NOW() WHERE id = $2
+             RETURNING id, "productId", stock, size`,
+            [num(item.quantity), item.variantId],
+          )
           if (variant) {
-            await (await getDb()).inventoryAdjustment.create({
-              data: {
-                productId: variant.productId,
-                variantId: variant.id,
-                previousQty: variant.stock - item.quantity,
-                newQty: variant.stock,
-                difference: item.quantity,
-                reason: 'return',
-                reference: `refund:${refundReference}`,
-                authorId: user.id,
-              },
-            })
+            const newStock = num(variant.stock)
+            const prevStock = newStock - num(item.quantity)
+            await query(
+              `INSERT INTO "InventoryAdjustment" (id, "productId", "variantId", "previousQty", "newQty", difference, reason, reference, "authorId", "createdAt")
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NOW())`,
+              [
+                crypto.randomUUID(),
+                variant.productId,
+                variant.id,
+                prevStock,
+                newStock,
+                num(item.quantity),
+                'return',
+                `refund:${refundReference}`,
+                user.id,
+              ],
+            )
           }
         }
       }
@@ -1866,7 +1906,7 @@ export async function adminRefundOrder(input: Record<string, any>) {
 
     // ── Refund confirmation email to the customer ──
     try {
-      const settings = await (await getDb()).adminSettings.findUnique({ where: { id: 'singleton' } })
+      const settings = await queryOne<any>(`SELECT * FROM "AdminSettings" WHERE id = 'singleton'`)
       await sendRefundConfirmation(
         order as unknown as EmailOrder,
         { amount: data.amount, reason: data.reason, full: isFull },
@@ -1892,16 +1932,13 @@ export async function adminRefundOrder(input: Record<string, any>) {
 export async function adminUpdateServiceEnquiryStatus(id: string, status: string, internalNotes?: string) {
   const user = await requireStaffWithPermission('service.enquiry.manage')
   try {
-    const enquiry = await (await getDb()).serviceEnquiry.findUnique({ where: { id } })
+    const enquiry = await queryOne<any>(`SELECT "enquiryNumber" FROM "ServiceEnquiry" WHERE id = $1`, [id])
     if (!enquiry) return { ok: false, error: 'Enquiry not found' }
 
-    const updated = await (await getDb()).serviceEnquiry.update({
-      where: { id },
-      data: {
-        status: status as any,
-        ...(internalNotes !== undefined ? { internalNotes } : {}),
-      },
-    })
+    await query(
+      `UPDATE "ServiceEnquiry" SET status = $1, ${internalNotes !== undefined ? '"internalNotes" = $2, ' : ''}"updatedAt" = NOW() WHERE id = ${internalNotes !== undefined ? '$3' : '$2'}`,
+      internalNotes !== undefined ? [status, internalNotes, id] : [status, id],
+    )
     await auditLog({
       actorId: user.id,
       action: 'service_enquiry.update_status',
@@ -1920,12 +1957,12 @@ export async function adminUpdateServiceEnquiryStatus(id: string, status: string
 export async function adminAssignServiceEnquiry(id: string, assignedToId: string | null) {
   const user = await requireStaffWithPermission('service.enquiry.manage')
   try {
-    const enquiry = await (await getDb()).serviceEnquiry.findUnique({ where: { id } })
+    const enquiry = await queryOne<any>(`SELECT "enquiryNumber" FROM "ServiceEnquiry" WHERE id = $1`, [id])
     if (!enquiry) return { ok: false, error: 'Enquiry not found' }
-    const updated = await (await getDb()).serviceEnquiry.update({
-      where: { id },
-      data: { assignedToId },
-    })
+    await query(
+      `UPDATE "ServiceEnquiry" SET "assignedToId" = $1, "updatedAt" = NOW() WHERE id = $2`,
+      [assignedToId, id],
+    )
     await auditLog({
       actorId: user.id,
       action: 'service_enquiry.assign',
@@ -1944,9 +1981,9 @@ export async function adminAssignServiceEnquiry(id: string, assignedToId: string
 export async function adminDeleteServiceEnquiry(id: string) {
   const user = await requireStaffWithPermission('service.enquiry.manage')
   try {
-    const enquiry = await (await getDb()).serviceEnquiry.findUnique({ where: { id } })
+    const enquiry = await queryOne<any>(`SELECT "enquiryNumber" FROM "ServiceEnquiry" WHERE id = $1`, [id])
     if (!enquiry) return { ok: false, error: 'Enquiry not found' }
-    await (await getDb()).serviceEnquiry.delete({ where: { id } })
+    await query(`DELETE FROM "ServiceEnquiry" WHERE id = $1`, [id])
     await auditLog({
       actorId: user.id,
       action: 'service_enquiry.delete',
