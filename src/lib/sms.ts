@@ -19,6 +19,7 @@
  *     and never throw.
  */
 
+import { queryOne, query } from '@/lib/db-pg'
 
 const TERMII_ENDPOINT = 'https://api.termii.com/api/sms/send'
 const SMS_TIMEOUT_MS = 8000
@@ -51,10 +52,9 @@ export async function resolveOwnerPhone(): Promise<OwnerPhoneResolution> {
     return { phone: process.env.TERMII_TO.trim(), source: 'TERMII_TO' }
   }
   try {
-    const settings = await (await getDb()).adminSettings.findUnique({
-      where: { id: 'singleton' },
-      select: { supportPhone: true, whatsappNumber: true },
-    })
+    const settings = await queryOne<any>(
+      `SELECT "supportPhone", "whatsappNumber" FROM "AdminSettings" WHERE id = 'singleton'`
+    )
     if (settings?.supportPhone && settings.supportPhone.trim()) {
       return { phone: settings.supportPhone.trim(), source: 'AdminSettings.supportPhone' }
     }
@@ -135,18 +135,22 @@ async function logSmsAttempt(input: {
   recipientSource?: string | null
 }) {
   try {
-    await (await getDb()).smsLog.create({
-      data: {
-        reason: input.reason,
-        orderId: input.orderId ?? null,
-        recipient: input.recipient,
-        message: input.message.slice(0, 480),
-        ok: input.ok,
-        error: (input.error ?? null)?.toString().slice(0, 240) ?? null,
-        providerResponse: (input.providerResponse ?? null)?.toString().slice(0, 800) ?? null,
-        recipientSource: input.recipientSource ?? null,
-      },
-    })
+    const logId = crypto.randomUUID()
+    await query(
+      `INSERT INTO "SmsLog" (id, reason, "orderId", recipient, message, ok, error, "providerResponse", "recipientSource", "createdAt")
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NOW())`,
+      [
+        logId,
+        input.reason,
+        input.orderId ?? null,
+        input.recipient,
+        input.message.slice(0, 480),
+        input.ok,
+        (input.error ?? null)?.toString().slice(0, 240) ?? null,
+        (input.providerResponse ?? null)?.toString().slice(0, 800) ?? null,
+        input.recipientSource ?? null,
+      ],
+    )
   } catch (e: any) {
     // Logging must never break the send or the order flow.
     console.error('[sms] could not write SmsLog row:', e?.message)
