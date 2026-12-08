@@ -1,4 +1,4 @@
-import { getDb } from '@/lib/db-lazy'
+import { queryOne, num } from '@/lib/db-pg'
 import Link from 'next/link'
 import { formatNGN, whatsappLink } from '@/lib/format'
 
@@ -13,9 +13,38 @@ export default async function SuccessPage({ searchParams }: { searchParams: Sear
 
   // Fetch order + settings (for bank transfer details and WhatsApp number)
   const [order, settings] = await Promise.all([
-    orderNumber ? (await getDb()).order.findUnique({ where: { orderNumber }, include: { items: true } }) : null,
-    (await getDb()).adminSettings.findUnique({ where: { id: 'singleton' } }),
+    orderNumber
+      ? queryOne<any>(
+          `SELECT
+             o.id, o."orderNumber", o.total,
+             COALESCE((
+               SELECT json_agg(json_build_object(
+                 'id', oi.id, 'productName', oi."productName", 'size', oi.size,
+                 'quantity', oi.quantity, 'totalPrice', oi."totalPrice"
+               ) ORDER BY oi.id)
+               FROM "OrderItem" oi WHERE oi."orderId" = o.id
+             ), '[]') AS items
+           FROM "Order" o
+           WHERE o."orderNumber" = $1`,
+          [orderNumber.toUpperCase()],
+        )
+      : Promise.resolve(null),
+    queryOne<any>(
+      `SELECT "whatsappNumber", "bankName", "bankAccountName", "bankAccountNumber",
+              "bankSortCode", "bankTransferInstructions"
+       FROM "AdminSettings"
+       WHERE id = 'singleton'`,
+    ),
   ])
+
+  if (order) {
+    order.total = num(order.total)
+    order.items = (Array.isArray(order.items) ? order.items : []).map((it: any) => ({
+      ...it,
+      totalPrice: num(it.totalPrice),
+      quantity: num(it.quantity),
+    }))
+  }
 
   const whatsappNumber = settings?.whatsappNumber || '2348000000000'
   const hasBankDetails = settings?.bankName && settings?.bankAccountName && settings?.bankAccountNumber

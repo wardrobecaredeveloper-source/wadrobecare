@@ -1,4 +1,4 @@
-import { getDb } from '@/lib/db-lazy'
+import { query, queryOne, num } from '@/lib/db-pg'
 /**
  * POST /api/chat
  * Streaming chat endpoint backed by z-ai-web-dev-sdk.
@@ -27,22 +27,31 @@ async function buildSystemPrompt(): Promise<string> {
   let sampleProducts: { name: string; slug: string; price: number; currency: string }[] = []
 
   try {
-    ;[categoryCount, productCount] = await Promise.all([
-      (await getDb()).category.count(),
-      (await getDb()).product.count({ where: { published: true } }),
+    const [categoryCountRow, productCountRow] = await Promise.all([
+      queryOne<{ c: string }>(`SELECT COUNT(*)::text AS c FROM "Category"`),
+      queryOne<{ c: string }>(`SELECT COUNT(*)::text AS c FROM "Product" WHERE published = true`),
     ])
+    categoryCount = num(categoryCountRow?.c)
+    productCount = num(productCountRow?.c)
+
     ;[topCats, sampleProducts] = await Promise.all([
-      (await getDb()).category.findMany({
-        take: 12,
-        orderBy: { order: 'desc' },
-        select: { name: true, slug: true },
-      }),
-      (await getDb()).product.findMany({
-        take: 6,
-        where: { published: true },
-        orderBy: { createdAt: 'desc' },
-        select: { name: true, slug: true, price: true, currency: true },
-      }),
+      query<{ name: string; slug: string }>(
+        `SELECT name, slug FROM "Category" ORDER BY "order" DESC LIMIT 12`,
+      ),
+      query<{ name: string; slug: string; price: string; currency: string }>(
+        `SELECT name, slug, price::text AS price, currency
+         FROM "Product"
+         WHERE published = true
+         ORDER BY "createdAt" DESC
+         LIMIT 6`,
+      ).then((rows) =>
+        rows.map((p) => ({
+          name: p.name,
+          slug: p.slug,
+          price: num(p.price),
+          currency: p.currency,
+        })),
+      ),
     ])
   } catch (e) {
     console.error('[chat] catalogue lookup failed:', e)

@@ -1,4 +1,4 @@
-import { getDb } from '@/lib/db-lazy'
+import { queryOne, num } from '@/lib/db-pg'
 import { verifyPayment } from '@/actions/store'
 import { redirect } from 'next/navigation'
 import Link from 'next/link'
@@ -44,10 +44,28 @@ export default async function VerifyPage({ searchParams }: { searchParams: Searc
   }
 
   // Fetch order details for confirmation page
-  const order = await (await getDb()).order.findUnique({
-    where: { orderNumber: result.orderNumber },
-    include: { items: true },
-  })
+  const order = await queryOne<any>(
+    `SELECT
+       o.id, o."orderNumber", o.email, o.total,
+       COALESCE((
+         SELECT json_agg(json_build_object(
+           'id', oi.id, 'productName', oi."productName", 'size', oi.size,
+           'quantity', oi.quantity, 'totalPrice', oi."totalPrice"
+         ) ORDER BY oi.id)
+         FROM "OrderItem" oi WHERE oi."orderId" = o.id
+       ), '[]') AS items
+     FROM "Order" o
+     WHERE o."orderNumber" = $1`,
+    [result.orderNumber],
+  )
+  if (order) {
+    order.total = num(order.total)
+    order.items = (Array.isArray(order.items) ? order.items : []).map((it: any) => ({
+      ...it,
+      totalPrice: num(it.totalPrice),
+      quantity: num(it.quantity),
+    }))
+  }
 
   return (
     <div className="min-h-screen bg-background flex items-center justify-center px-6 py-20">

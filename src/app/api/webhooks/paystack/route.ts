@@ -1,4 +1,4 @@
-import { getDb } from '@/lib/db-lazy'
+import { query, queryOne, num } from '@/lib/db-pg'
 /**
  * Paystack webhook endpoint.
  *
@@ -22,6 +22,10 @@ import { getDb } from '@/lib/db-lazy'
  *
  * Configure your webhook URL in Paystack Dashboard → Settings → Webhooks.
  * The URL is: https://your-domain.com/api/webhooks/paystack
+ *
+ * DB access uses raw `pg` via `@/lib/db-pg` (no Prisma Wasm engine) so
+ * this works on Cloudflare Workers. Every former Prisma model call has
+ * been replaced by a parameterised SQL query.
  */
 import { NextResponse } from 'next/server'
 import { verifyPaystackSignature } from '@/lib/paystack/server'
@@ -54,21 +58,36 @@ export async function POST(req: Request) {
     const provider = 'paystack'
 
     // 2. Idempotency — store the webhook reference
-    const existing = await (await getDb()).webhookEvent.findUnique({ where: { reference } }).catch(() => null)
+    let existing: any = null
+    try {
+      existing = await queryOne<any>(
+        `SELECT id, processed FROM "WebhookEvent" WHERE reference = $1`,
+        [reference],
+      )
+    } catch {
+      existing = null
+    }
     if (existing?.processed) {
       return NextResponse.json({ status: 'already processed' })
     }
     if (existing) {
       // Already stored but not processed — continue processing
     } else {
-      await (await getDb()).webhookEvent.create({
-        data: {
-          provider,
-          eventType,
-          reference,
-          payload: rawBody.slice(0, 8000),
-        },
-      }).catch(() => {/* might be a race — ignore */})
+      try {
+        await query(
+          `INSERT INTO "WebhookEvent" (id, provider, "eventType", reference, payload, processed, "createdAt")
+           VALUES ($1, $2, $3, $4, $5, false, NOW())`,
+          [
+            crypto.randomUUID(),
+            provider,
+            eventType,
+            reference,
+            rawBody.slice(0, 8000),
+          ],
+        )
+      } catch {
+        /* might be a race — ignore */
+      }
     }
 
     // 3. Dispatch on event type
@@ -97,10 +116,14 @@ export async function POST(req: Request) {
     }
 
     // 4. Mark processed
-    await (await getDb()).webhookEvent.updateMany({
-      where: { reference },
-      data: { processed: true, processedAt: new Date() },
-    }).catch(() => {/* ignore */})
+    try {
+      await query(
+        `UPDATE "WebhookEvent" SET processed = true, "processedAt" = NOW() WHERE reference = $1`,
+        [reference],
+      )
+    } catch {
+      /* ignore */
+    }
 
     return NextResponse.json({ status: 'ok' })
   } catch (e: any) {
@@ -151,14 +174,40 @@ async function handleChargeSuccess(data: any) {
   }
 
   // ── Order path (existing) ───────────────────────────────────────────
-  const payment = await (await getDb()).payment.findUnique({
-    where: { reference },
-    include: { order: { include: { items: true } } },
-  })
+  // Fetch Payment + Order + OrderItems in one query using json_agg.
+  const payment = await queryOne<any>(
+    `SELECT
+       p.id, p."orderId", p.amount, p.verified, p.status, p.reference,
+       o."orderNumber", o."customerName", o.email, o.phone, o.total,
+       o."paymentMethod",
+       COALESCE((
+         SELECT json_agg(json_build_object(
+           'id', oi.id, 'variantId', oi."variantId", 'quantity', oi.quantity,
+           'productName', oi."productName", 'size', oi.size, 'color', oi.color,
+           'unitPrice', oi."unitPrice", 'totalPrice', oi."totalPrice"
+         ) ORDER BY oi.id)
+         FROM "OrderItem" oi WHERE oi."orderId" = o.id
+       ), '[]') AS items
+     FROM "Payment" p
+     JOIN "Order" o ON o.id = p."orderId"
+     WHERE p.reference = $1`,
+    [reference],
+  )
   if (!payment) {
     // Unknown payment — probably a transaction we never initialised
     return
   }
+
+  // Coerce numeric strings returned by pg
+  payment.amount = num(payment.amount)
+  payment.total = num(payment.total)
+  payment.items = (Array.isArray(payment.items) ? payment.items : []).map((it: any) => ({
+    ...it,
+    quantity: num(it.quantity),
+    unitPrice: num(it.unitPrice),
+    totalPrice: num(it.totalPrice),
+  }))
+
   if (payment.verified && payment.status === 'SUCCESS') {
     // Already processed
     return
@@ -173,44 +222,46 @@ async function handleChargeSuccess(data: any) {
     )
   }
 
-  await db.$transaction(async (tx) => {
-    await tx.payment.update({
-      where: { id: payment.id },
-      data: {
-        status: 'SUCCESS',
-        verified: true,
-        paidAt: new Date(),
-        rawResponse: JSON.stringify(data).slice(0, 8000),
-      },
-    })
-    await tx.order.update({
-      where: { id: payment.orderId },
-      data: {
-        status: 'PAID',
-        paymentStatus: 'SUCCESS',
-        statusHistory: {
-          create: {
-            status: 'PAID',
-            note: 'Payment confirmed via Paystack webhook',
-          },
-        },
-      },
-    })
-    // Decrement stock on each order item
-    for (const item of payment.order.items) {
-      if (item.variantId) {
-        await tx.productVariant.update({
-          where: { id: item.variantId },
-          data: { stock: { decrement: item.quantity } },
-        })
-      }
+  // Replaces db.$transaction — sequential queries on Cloudflare Workers
+  // (no Prisma Wasm engine, no transaction support needed here).
+  // 1. Mark Payment as SUCCESS / verified
+  await query(
+    `UPDATE "Payment"
+       SET status = 'SUCCESS', verified = true, "paidAt" = NOW(),
+           "rawResponse" = $1, "updatedAt" = NOW()
+     WHERE id = $2`,
+    [JSON.stringify(data).slice(0, 8000), payment.id],
+  )
+
+  // 2. Mark Order as PAID
+  await query(
+    `UPDATE "Order"
+       SET status = 'PAID', "paymentStatus" = 'SUCCESS', "updatedAt" = NOW()
+     WHERE id = $1`,
+    [payment.orderId],
+  )
+
+  // 3. Insert PAID OrderStatusHistory row
+  await query(
+    `INSERT INTO "OrderStatusHistory" (id, "orderId", status, note, "createdAt")
+     VALUES ($1, $2, 'PAID', 'Payment confirmed via Paystack webhook', NOW())`,
+    [crypto.randomUUID(), payment.orderId],
+  )
+
+  // 4. Decrement stock on each order item with a variantId
+  for (const item of payment.items) {
+    if (item.variantId) {
+      await query(
+        `UPDATE "ProductVariant" SET stock = stock - $1 WHERE id = $2`,
+        [item.quantity, item.variantId],
+      )
     }
-  })
+  }
 
   // Create notifications for staff
   await createSystemNotificationsSafe({
     type: 'NEW_ORDER',
-    title: `New paid order ${payment.order.orderNumber}`,
+    title: `New paid order ${payment.orderNumber}`,
     body: `Payment confirmed via webhook. Amount: ₦${paidAmountNaira.toFixed(0)}`,
     link: `/admin/orders/${payment.orderId}`,
   })
@@ -227,10 +278,32 @@ async function handleChargeSuccess(data: any) {
   // Safe to send here without extra dedup: duplicate charge.success events
   // return early above (payment.verified check), so this runs exactly once.
   try {
-    const receiptSettings = await (await getDb()).adminSettings.findUnique({ where: { id: 'singleton' } })
+    const receiptSettings = await queryOne<any>(
+      `SELECT "supportEmail", "supportPhone" FROM "AdminSettings" WHERE id = 'singleton'`,
+    )
+    const order: EmailOrder = {
+      orderNumber: payment.orderNumber,
+      customerName: payment.customerName,
+      email: payment.email,
+      phone: payment.phone,
+      state: '', city: '', address: '',
+      subtotal: payment.total,
+      deliveryFee: 0,
+      total: payment.total,
+      paymentMethod: payment.paymentMethod,
+      status: 'PAID',
+    }
+    const items: EmailOrderItem[] = payment.items.map((it: any) => ({
+      productName: it.productName,
+      size: it.size ?? null,
+      color: it.color ?? null,
+      quantity: it.quantity,
+      unitPrice: it.unitPrice,
+      totalPrice: it.totalPrice,
+    }))
     await sendPaymentReceipt(
-      payment.order as unknown as EmailOrder,
-      payment.order.items as unknown as EmailOrderItem[],
+      order,
+      items,
       { reference, paidAt: new Date() },
       receiptSettings?.supportEmail ?? undefined,
     )
@@ -241,16 +314,16 @@ async function handleChargeSuccess(data: any) {
       const { notifyOwnerNewOrder } = await import('@/lib/sms')
       await notifyOwnerNewOrder(
         {
-          orderNumber: payment.order.orderNumber,
-          customerName: payment.order.customerName,
-          customerPhone: payment.order.phone,
-          items: payment.order.items.map((it: any) => ({
+          orderNumber: payment.orderNumber,
+          customerName: payment.customerName,
+          customerPhone: payment.phone,
+          items: payment.items.map((it: any) => ({
             productName: it.productName,
             quantity: it.quantity,
           })),
-          total: payment.order.total,
+          total: payment.total,
           paymentStatus: 'SUCCESS',
-          paymentMethod: payment.order.paymentMethod,
+          paymentMethod: payment.paymentMethod,
         },
         receiptSettings?.supportPhone,
         payment.orderId,
@@ -270,30 +343,38 @@ async function handleRefundProcessed(data: any) {
   const refundReference: string = data.refund_reference
   if (!refundReference) return
 
-  const refund = await (await getDb()).refund.findUnique({
-    where: { reference: refundReference },
-    include: { order: true },
-  })
+  // Fetch Refund + its Order in one query
+  const refund = await queryOne<any>(
+    `SELECT
+       r.id, r."orderId", r.amount, r.status,
+       o."orderNumber", o.total
+     FROM "Refund" r
+     JOIN "Order" o ON o.id = r."orderId"
+     WHERE r.reference = $1`,
+    [refundReference],
+  )
   if (!refund) return
   if (refund.status === 'SUCCESS') return
 
-  await (await getDb()).refund.update({
-    where: { id: refund.id },
-    data: {
-      status: 'SUCCESS',
-      processedAt: new Date(),
-      rawResponse: JSON.stringify(data).slice(0, 8000),
-    },
-  })
+  refund.amount = num(refund.amount)
+  refund.total = num(refund.total)
+
+  await query(
+    `UPDATE "Refund"
+       SET status = 'SUCCESS', "processedAt" = NOW(),
+           "rawResponse" = $1, "updatedAt" = NOW()
+     WHERE id = $2`,
+    [JSON.stringify(data).slice(0, 8000), refund.id],
+  )
 
   // If this was the final refund, also restore inventory
-  if (refund.amount + refund.amount >= refund.order.total) {
+  if (refund.amount + refund.amount >= refund.total) {
     // Already handled in the action — but if webhook fired first we redo
   }
 
   await createSystemNotificationsSafe({
     type: 'REFUND_ISSUED',
-    title: `Refund processed on ${refund.order.orderNumber}`,
+    title: `Refund processed on ${refund.orderNumber}`,
     body: `₦${refund.amount} settled successfully`,
     link: `/admin/orders/${refund.orderId}`,
   })
@@ -303,23 +384,30 @@ async function handleRefundFailed(data: any) {
   const refundReference: string = data.refund_reference
   if (!refundReference) return
 
-  const refund = await (await getDb()).refund.findUnique({
-    where: { reference: refundReference },
-    include: { order: true },
-  })
+  const refund = await queryOne<any>(
+    `SELECT
+       r.id, r."orderId", r.amount,
+       o."orderNumber"
+     FROM "Refund" r
+     JOIN "Order" o ON o.id = r."orderId"
+     WHERE r.reference = $1`,
+    [refundReference],
+  )
   if (!refund) return
 
-  await (await getDb()).refund.update({
-    where: { id: refund.id },
-    data: {
-      status: 'FAILED',
-      rawResponse: JSON.stringify(data).slice(0, 8000),
-    },
-  })
+  refund.amount = num(refund.amount)
+
+  await query(
+    `UPDATE "Refund"
+       SET status = 'FAILED',
+           "rawResponse" = $1, "updatedAt" = NOW()
+     WHERE id = $2`,
+    [JSON.stringify(data).slice(0, 8000), refund.id],
+  )
 
   await createSystemNotificationsSafe({
     type: 'REFUND_FAILED',
-    title: `Refund FAILED on ${refund.order.orderNumber}`,
+    title: `Refund FAILED on ${refund.orderNumber}`,
     body: `Refund of ₦${refund.amount} failed at gateway. Reason: ${data.merchant_note ?? 'unknown'}`,
     link: `/admin/orders/${refund.orderId}`,
   })
@@ -335,20 +423,35 @@ async function createSystemNotificationsSafe(input: {
   link?: string
 }) {
   try {
-    const staff = await (await getDb()).user.findMany({
-      where: { role: { not: 'CUSTOMER' }, active: true },
-      select: { id: true },
-    })
+    const staff = await query<{ id: string }>(
+      `SELECT id FROM "User" WHERE role <> 'CUSTOMER' AND active = true`,
+    )
     if (staff.length === 0) return
-    await (await getDb()).notification.createMany({
-      data: staff.map((s) => ({
-        recipientId: s.id,
-        type: input.type,
-        title: input.title,
-        body: input.body,
-        link: input.link,
-      })),
-    })
+
+    // Build a multi-row INSERT with parameterised values
+    const values: string[] = []
+    const params: any[] = []
+    let idx = 1
+    for (const s of staff) {
+      values.push(
+        `($${idx}, $${idx + 1}, $${idx + 2}, $${idx + 3}, $${idx + 4}, $${idx + 5}, false, NOW(), NOW())`,
+      )
+      params.push(
+        crypto.randomUUID(),
+        s.id,
+        input.type,
+        input.title,
+        input.body ?? null,
+        input.link ?? null,
+      )
+      idx += 6
+    }
+    await query(
+      `INSERT INTO "Notification"
+        (id, "recipientId", type, title, body, link, read, "createdAt", "updatedAt")
+     VALUES ${values.join(', ')}`,
+      params,
+    )
   } catch (e) {
     console.error('[createSystemNotificationsSafe] failed:', e)
   }
@@ -368,10 +471,12 @@ function cryptoRandom() {
  * template path used for orders.
  */
 async function handleConsultationChargeSuccess(reference: string, data: any) {
-  const booking = await (await getDb()).consultationBooking.findUnique({
-    where: { paymentReference: reference },
-    select: { id: true, bookingNumber: true, status: true, amountPaid: true, slotDate: true, slotTime: true },
-  })
+  const booking = await queryOne<any>(
+    `SELECT id, "bookingNumber", status, "amountPaid", "slotDate", "slotTime"
+     FROM "ConsultationBooking"
+     WHERE "paymentReference" = $1`,
+    [reference],
+  )
   if (!booking) {
     console.warn(`[paystack-webhook] no consultation booking for reference ${reference}`)
     return
@@ -380,7 +485,7 @@ async function handleConsultationChargeSuccess(reference: string, data: any) {
   if (
     booking.status === 'PAID' ||
     booking.status === 'CONFIRMED' ||
-    
+
     booking.status === 'COMPLETED'
   ) {
     return
@@ -389,14 +494,12 @@ async function handleConsultationChargeSuccess(reference: string, data: any) {
   // If hold was never set or already expired, we still mark PAID — the
   // money came through, so the slot is theirs regardless.
   try {
-    await (await getDb()).consultationBooking.update({
-      where: { id: booking.id },
-      data: {
-        status: 'PAID',
-        paidAt: new Date(),
-        holdUntil: null,
-      },
-    })
+    await query(
+      `UPDATE "ConsultationBooking"
+         SET status = 'PAID', "paidAt" = NOW(), "holdUntil" = NULL, "updatedAt" = NOW()
+       WHERE id = $1`,
+      [booking.id],
+    )
   } catch (e: any) {
     console.error('[paystack-webhook] could not mark consultation PAID:', e?.message)
     return
@@ -405,7 +508,7 @@ async function handleConsultationChargeSuccess(reference: string, data: any) {
   await createSystemNotificationsSafe({
     type: 'NEW_ORDER',
     title: `New paid consultation ${booking.bookingNumber}`,
-    body: `₦${booking.amountPaid.toLocaleString()} confirmed via webhook. Slot ${booking.slotDate.toISOString().slice(0, 10)} at ${booking.slotTime}.`,
+    body: `₦${num(booking.amountPaid).toLocaleString()} confirmed via webhook. Slot ${booking.slotDate instanceof Date ? booking.slotDate.toISOString().slice(0, 10) : new Date(booking.slotDate).toISOString().slice(0, 10)} at ${booking.slotTime}.`,
     link: `/admin/services/consultations/${booking.id}`,
   })
 }

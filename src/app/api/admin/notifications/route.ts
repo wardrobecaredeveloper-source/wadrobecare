@@ -1,4 +1,4 @@
-import { getDb } from '@/lib/db-lazy'
+import { query } from '@/lib/db-pg'
 import { NextResponse } from 'next/server'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
@@ -15,23 +15,17 @@ export async function GET() {
     return NextResponse.json({ notifications: [] }, { status: 401 })
   }
 
-  const notifications = await (await getDb()).notification.findMany({
-    where: { recipientId: userId },
-    orderBy: { createdAt: 'desc' },
-    take: 20,
-    select: {
-      id: true,
-      type: true,
-      title: true,
-      body: true,
-      link: true,
-      read: true,
-      createdAt: true,
-    },
-  })
+  const notifications = await query<any>(
+    `SELECT id, type, title, body, link, read, "createdAt"
+     FROM "Notification"
+     WHERE "recipientId" = $1
+     ORDER BY "createdAt" DESC
+     LIMIT 20`,
+    [userId],
+  )
 
   return NextResponse.json(
-    { notifications: notifications.map((n) => ({ ...n, createdAt: n.createdAt.toISOString() })) },
+    { notifications: notifications.map((n) => ({ ...n, createdAt: n.createdAt instanceof Date ? n.createdAt.toISOString() : new Date(n.createdAt).toISOString() })) },
     { headers: { 'Cache-Control': 'no-store, max-age=0' } },
   )
 }
