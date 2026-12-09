@@ -443,6 +443,24 @@ export function ProductInfo({
         )}
       </div>
 
+      {/* Product tags */}
+      {product.tags && (
+        <div className="pt-4 border-t border-border">
+          <p className="text-[11px] uppercase tracking-[0.18em] text-muted-foreground mb-3">Tags</p>
+          <div className="flex flex-wrap gap-2">
+            {product.tags.split(',').map((tag, i) => {
+              const t = tag.trim()
+              if (!t) return null
+              return (
+                <span key={i} className="inline-block px-3 py-1.5 text-xs border border-border rounded-md text-muted-foreground bg-secondary/40">
+                  {t}
+                </span>
+              )
+            })}
+          </div>
+        </div>
+      )}
+
       {/* Consultation CTA — links to the existing Wardrobe & Style Consultation
           and Personal Shopping services */}
       <div className="pt-6 border-t border-border">
