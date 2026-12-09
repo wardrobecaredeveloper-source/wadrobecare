@@ -9,12 +9,29 @@ import Link from 'next/link'
 import { ArrowRight } from 'lucide-react'
 
 export const dynamic = 'force-dynamic'
-export const metadata = {
-  title: 'Shop All',
-  description: 'Browse the full Wardrobecare collection — distinguished men\'s fashion curated for everyday confidence.',
-}
 
 type SearchParams = Promise<{ [key: string]: string | string[] | undefined }>
+
+export async function generateMetadata({ searchParams }: { searchParams: SearchParams }) {
+  const sp = await searchParams
+  const category = typeof sp.category === 'string' ? sp.category : undefined
+  if (category) {
+    const { resolveCategorySlug } = await import('@/lib/category-hubs')
+    const categories = await getCategories()
+    const dbSlug = resolveCategorySlug(category)
+    const activeCat = categories.find((c) => c.slug === dbSlug)
+    if (activeCat) {
+      return {
+        title: activeCat.name,
+        description: `Shop ${activeCat.name} at Wardrobecare Clothing — distinguished men's fashion curated for everyday confidence.`,
+      }
+    }
+  }
+  return {
+    title: 'Shop All',
+    description: 'Browse the full Wardrobecare collection — distinguished men\'s fashion curated for everyday confidence.',
+  }
+}
 
 const ALL_SIZES = ['S', 'M', 'L', 'XL', 'XXL', '30', '32', '34', '36', '38', '40', '41', '42', '43', '44', '45', 'OS']
 
