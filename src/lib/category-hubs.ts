@@ -243,7 +243,7 @@ export const HUBS: Record<string, HubConfig> = {
             slug: 'pocket-squares',
             label: 'Pocket Squares',
             description:
-              'A flash of colour and intent for the jacket's breast pocket.',
+              'A flash of colour and intent for the jacket\'s breast pocket.',
           },
           {
             slug: 'socks',
@@ -255,7 +255,7 @@ export const HUBS: Record<string, HubConfig> = {
             slug: 'mens-necktie-in-lagos-nigeria',
             label: 'Ties',
             description:
-              'Silk and textured ties tied to the season's tailoring.',
+              'Silk and textured ties tied to the season\'s tailoring.',
           },
           {
             slug: 'wallets-purse',
@@ -287,10 +287,10 @@ export const HUBS: Record<string, HubConfig> = {
     h1: 'Fragrance & Grooming',
     eyebrow: 'Wardrobecare · Lagos',
     heroLede:
-      'Scent and self-care, curated like the clothes. Men's fragrance, grooming essentials and a women's fragrance edit — each in its own section below.',
+      'Scent and self-care, curated like the clothes. Men\'s fragrance, grooming essentials and a women\'s fragrance edit — each in its own section below.',
     metaTitle: "Fragrance & Grooming — Men's & Women's Scents",
     metaDescription:
-      'Shop Wardrobecare's fragrance & grooming edits — men's fragrance, men's grooming and women's fragrance, each with its own curated selection. Lagos delivery, nationwide shipping.',
+      "Shop Wardrobecare's fragrance & grooming edits — men's fragrance, men's grooming and women's fragrance, each with its own curated selection. Lagos delivery, nationwide shipping.",
     groups: [
       {
         label: 'Fragrance & Grooming',
