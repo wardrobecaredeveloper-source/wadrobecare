@@ -3,6 +3,7 @@ import { Footer } from '@/components/layout/footer'
 import { ProductCard } from '@/components/product/product-card'
 import { ShopFilters } from '@/components/shop/shop-filters'
 import { getProducts, getCategories } from '@/lib/queries'
+import { resolveCategorySlug } from '@/lib/category-hubs'
 import { Suspense } from 'react'
 import Link from 'next/link'
 import { ArrowRight } from 'lucide-react'
@@ -32,7 +33,7 @@ export default async function ShopPage({ searchParams }: { searchParams: SearchP
     getCategories(),
   ])
 
-  const activeCat = categories.find((c) => c.slug === category)
+  const activeCat = categories.find((c) => c.slug === resolveCategorySlug(category))
   const title = activeCat?.name
     ?? (tag ? tag.replace(/-/g, ' ').replace(/\b\w/g, c => c.toUpperCase())
     : (search ? `Results for "${search}"` : 'All Products'))

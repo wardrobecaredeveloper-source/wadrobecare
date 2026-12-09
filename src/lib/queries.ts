@@ -1,6 +1,7 @@
 // import type { OrderStatus } from '@prisma/client'
 // import type { Prisma } from '@prisma/client'
 import { query, queryOne, num, numOrNull } from '@/lib/db-pg'
+import { resolveCategorySlug } from '@/lib/category-hubs'
 
 // ============================================================
 // CATALOGUE QUERIES
@@ -411,8 +412,11 @@ export async function getProducts(params: {
   }
 
   if (category) {
+    // Resolve hub-friendly slugs (e.g. "clothing") to actual DB slugs
+    // (e.g. "mens-clothing-surulere-lagos") via the HUB_SLUG_MAP.
+    const dbSlug = resolveCategorySlug(category)
     // Look up category by slug + children
-    const cat = await queryOne(`SELECT id FROM "Category" WHERE slug = $1`, [category])
+    const cat = await queryOne(`SELECT id FROM "Category" WHERE slug = $1`, [dbSlug])
     if (cat) {
       const childCats = await query(`SELECT id FROM "Category" WHERE "parentId" = $1`, [cat.id])
       const catIds = [cat.id, ...childCats.map((c: any) => c.id)]
