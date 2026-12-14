@@ -108,13 +108,7 @@ function mapProductRow(row: Record<string, any>): Record<string, any> {
     rating: numOrNull(row.rating),
     reviewCount: row.reviewCount,
     outOfStock: row.outOfStock,
-    trackStock: row.trackStock,
     freeShipping: row.freeShipping,
-    shippingClass: row.shippingClass,
-    weightKg: numOrNull(row.weightKg),
-    lengthCm: numOrNull(row.lengthCm),
-    widthCm: numOrNull(row.widthCm),
-    heightCm: numOrNull(row.heightCm),
     seoTitle: row.seoTitle,
     seoDescription: row.seoDescription,
     seoKeywords: row.seoKeywords,
@@ -247,8 +241,7 @@ async function attachProductRelations(products: Record<string, any>[]): Promise<
 
 const PRODUCT_COLUMNS = `id, name, slug, description, features, material, fit, care, sku, price, "salePrice", "costPrice",
   currency, "categoryId", "brandId", tags, featured, published, rating, "reviewCount",
-  "outOfStock", "trackStock", "freeShipping", "shippingClass",
-  "weightKg", "lengthCm", "widthCm", "heightCm",
+  "outOfStock", "freeShipping",
   "seoTitle", "seoDescription", "seoKeywords",
   "canonicalUrl", "ogImage", status, "createdAt", "updatedAt"`
 
