@@ -61,8 +61,10 @@ async function getPool(): Promise<Pool> {
     return new pgMod.Pool({
       connectionString,
       max: 1,
-      idleTimeoutMillis: 10000,
-      connectionTimeoutMillis: 10000,
+      idleTimeoutMillis: 30000,
+      connectionTimeoutMillis: 30000,
+      // Supabase pooler needs these to avoid pool exhaustion
+      allowExitOnIdle: true,
     })
   }
 
