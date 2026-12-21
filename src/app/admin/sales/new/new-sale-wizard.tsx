@@ -16,7 +16,6 @@ export function NewSaleWizard() {
   const [pending, startTransition] = useTransition()
   const [name, setName] = useState('')
   const [kind, setKind] = useState<'CAMPAIGN' | 'CLEARANCE'>('CAMPAIGN')
-  const [startsAt, setStartsAt] = useState('')
   const [endsAt, setEndsAt] = useState('')
   const [headline, setHeadline] = useState('')
   const [subheadline, setSubheadline] = useState('')
@@ -27,6 +26,7 @@ export function NewSaleWizard() {
   today.setDate(today.getDate() + 1)
   today.setHours(9, 0, 0, 0)
   const defaultStart = today.toISOString().slice(0, 16)
+  const [startsAt, setStartsAt] = useState(defaultStart)
 
   function submit(e: React.FormEvent) {
     e.preventDefault()
@@ -89,7 +89,7 @@ export function NewSaleWizard() {
             <div className="grid gap-4 sm:grid-cols-2">
               <div>
                 <Label htmlFor="start">Start date & time</Label>
-                <Input id="start" type="datetime-local" value={startsAt} onChange={(e) => setStartsAt(e.target.value)} defaultValue={defaultStart} className="mt-1" />
+                <Input id="start" type="datetime-local" value={startsAt} onChange={(e) => setStartsAt(e.target.value)} className="mt-1" />
               </div>
               {kind === 'CAMPAIGN' && (
                 <div>

@@ -3,6 +3,7 @@ import { requireAdmin } from '@/lib/session'
 import { getMyPermissionCodes } from '@/lib/permissions'
 import { query, queryOne, num } from '@/lib/db-pg'
 import { AdminLayout } from '@/components/admin/admin-layout'
+import { seedDealReasons } from '@/actions/sales'
 import { SaleEditor } from './sale-editor'
 
 export const dynamic = 'force-dynamic'
@@ -93,7 +94,8 @@ export default async function SaleDetailPage({ params }: { params: Params }) {
 
   if (!sale) notFound()
 
-  // Get deal reasons
+  // Get deal reasons (auto-seed the defaults the first time they are missing)
+  await seedDealReasons()
   const dealReasons = await query<any>('SELECT * FROM "DealReason" WHERE active = true')
 
   // Slim product catalogue for the "add products" picker.
