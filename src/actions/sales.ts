@@ -392,7 +392,11 @@ export async function deleteSaleAction(saleId: string): Promise<{ ok: true } | {
     [saleId],
   )
   if (!sale) return { ok: false, error: 'Campaign not found.' }
-  if (sale.status !== 'DRAFT') return { ok: false, error: 'Only draft campaigns can be deleted.' }
+  // Drafts can be deleted outright; ENDED campaigns can be cleaned up
+  // afterwards. Pending/scheduled/live campaigns must not be deleted.
+  if (sale.status !== 'DRAFT' && sale.status !== 'ENDED') {
+    return { ok: false, error: 'Only draft or ended campaigns can be deleted.' }
+  }
 
   // FK onDelete: Cascade on SaleItem and SaleEvent cleans up child rows.
   await query(`DELETE FROM "Sale" WHERE id = $1`, [saleId])

@@ -146,6 +146,7 @@ export function SaleEditor({
   const isDraft = sale.status === 'DRAFT'
   const isPending = sale.status === 'PENDING'
   const isLive = sale.status === 'LIVE'
+  const isEnded = sale.status === 'ENDED'
   const canEdit = isDraft || isPending
 
   function saveDraft() {
@@ -217,7 +218,7 @@ export function SaleEditor({
   }
 
   function deleteCampaign() {
-    if (!confirm('Delete this draft campaign? This cannot be undone.')) return
+    if (!confirm('Delete this campaign? This cannot be undone.')) return
     startTransition(async () => {
       const r = await deleteSaleAction(sale.id)
       if (r.ok) { toast.success('Campaign deleted.'); router.push('/admin/sales') }
@@ -584,10 +585,10 @@ export function SaleEditor({
             End Campaign
           </Button>
         )}
-        {isDraft && (
+        {(isDraft || isEnded) && (
           <Button onClick={deleteCampaign} disabled={pending} variant="ghost" className="text-red-600">
             <Trash2 className="h-4 w-4 mr-2" />
-            Delete Draft
+            {isEnded ? 'Delete Ended Campaign' : 'Delete Draft'}
           </Button>
         )}
       </div>
