@@ -106,5 +106,39 @@ export async function GET() {
     out.batchCurrentPrices = { ok: false, error: String(e?.message ?? e).slice(0, 300) }
   }
 
+  // ── 5. Admin dashboard queries (the /admin page 500s) ──
+  try {
+    const { getAdminStats, getTopProducts, getRevenueTrend } = await import('@/lib/queries')
+    const stats = await getAdminStats(30)
+    out.adminStats = { ok: true, totalOrders: stats.totalOrders, revenue: stats.revenue }
+  } catch (e: any) {
+    out.adminStats = { ok: false, error: String(e?.message ?? e).slice(0, 300) }
+  }
+  try {
+    const { getTopProducts, getRevenueTrend } = await import('@/lib/queries')
+    const top = await getTopProducts(5, 30)
+    out.topProducts = { ok: true, count: top.length }
+  } catch (e: any) {
+    out.topProducts = { ok: false, error: String(e?.message ?? e).slice(0, 300) }
+  }
+  try {
+    const { getRevenueTrend } = await import('@/lib/queries')
+    const trend = await getRevenueTrend(30)
+    out.revenueTrend = { ok: true, days: trend.length }
+  } catch (e: any) {
+    out.revenueTrend = { ok: false, error: String(e?.message ?? e).slice(0, 300) }
+  }
+  try {
+    const notif = await query<any>(
+      `SELECT id, type, title, body, link, read, "createdAt"
+       FROM "Notification" WHERE "recipientId" = $1
+       ORDER BY "createdAt" DESC LIMIT 20`,
+      ['00000000-0000-0000-0000-000000000000'],
+    )
+    out.notificationQuery = { ok: true, count: notif.length }
+  } catch (e: any) {
+    out.notificationQuery = { ok: false, error: String(e?.message ?? e).slice(0, 300) }
+  }
+
   return NextResponse.json(out)
 }
