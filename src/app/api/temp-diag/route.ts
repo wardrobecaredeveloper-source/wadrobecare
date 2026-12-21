@@ -140,5 +140,18 @@ export async function GET() {
     out.notificationQuery = { ok: false, error: String(e?.message ?? e).slice(0, 300) }
   }
 
+  // ── 6. SaleItem persistence check (sale editor save flow) ──
+  try {
+    const items = await query<any>(
+      `SELECT si."productId", si.pct, si.reason, p.name
+       FROM "SaleItem" si JOIN "Product" p ON p.id = si."productId"
+       WHERE si."saleId" = $1`,
+      ['2694a77b-d1fc-4822-931a-bd28d5e5f08a'],
+    )
+    out.saleItems = { ok: true, count: items.length, sample: items.slice(0, 3) }
+  } catch (e: any) {
+    out.saleItems = { ok: false, error: String(e?.message ?? e).slice(0, 300) }
+  }
+
   return NextResponse.json(out)
 }
