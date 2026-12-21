@@ -12,6 +12,7 @@ import { revalidatePath } from 'next/cache'
 // Resilient Prisma select constants — list only pre-existing columns so
 // queries work whether or not the SEO Manager migration has been applied.
 import { PRODUCT_SELECT_BASE, CATEGORY_SELECT_BASE } from '@/lib/queries'
+import { invalidateReadCache } from '@/lib/ttl-cache'
 import { headers } from 'next/headers'
 import { rateLimit, clientIpFromHeaders } from '@/lib/rate-limit'
 import {
@@ -784,6 +785,7 @@ export async function adminCreateProduct(input: Record<string, any>) {
       await query(`INSERT INTO "ProductVariant" (id, "productId", size, sku, barcode, price, stock, "lowStockThreshold", "imageUrl", "weightKg", "createdAt", "updatedAt") VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,NOW(),NOW())`, [crypto.randomUUID(), newId, v.size??null, v.sku??`${data.sku}-${v.size??'OS'}`, v.barcode??null, v.price!=null?Number(v.price):null, Number(v.stock)||0, Number(v.lowStockThreshold)||5, v.imageUrl??null, v.weightKg!=null?Number(v.weightKg):null])
     }
     await auditLog({ actorId: user.id, action: 'product.create', entityType: 'Product', entityId: newId, after: { name: data.name, slug: data.slug, sku: data.sku, price: data.price, salePrice: data.salePrice }, description: `Created product "${data.name}" (SKU ${data.sku}, ₦${Number(data.price).toLocaleString()})` })
+    invalidateReadCache()
     revalidatePath('/shop')
     revalidatePath('/admin/products')
     return { ok: true, id: newId }
@@ -841,6 +843,7 @@ export async function adminUpdateProduct(id: string, input: Record<string, any>)
     const changes = diffChangedFields({ name: before.name, price: before.price, salePrice: before.salePrice, featured: before.featured, published: before.published, sku: before.sku, outOfStock: before.outOfStock }, { name: data.name, price: data.price, salePrice: data.salePrice, featured: data.featured, published: data.published, sku: data.sku, outOfStock: data.outOfStock })
     const desc = Object.keys(changes).length > 0 ? `Updated product "${data.name}" — ${describeChanges(changes, { name: 'name', price: 'price', salePrice: 'salePrice', featured: 'featured', published: 'published', sku: 'SKU', outOfStock: 'outOfStock' })}` : `Updated product "${data.name}" (images/variants refreshed)`
     await auditLog({ actorId: user.id, action: 'product.update', entityType: 'Product', entityId: id, before: { name: before.name, sku: before.sku, price: before.price }, after: { name: data.name, sku: data.sku, price: data.price }, description: desc })
+    invalidateReadCache()
     revalidatePath('/shop')
     revalidatePath('/admin/products')
     revalidatePath(`/product/${data.slug}`)
@@ -859,6 +862,7 @@ export async function adminDeleteProduct(id: string) {
     if (!product) return { ok: false, error: 'Product not found' }
     await query(`DELETE FROM "Product" WHERE id = $1`, [id])
     await auditLog({ actorId: user.id, action: 'product.delete', entityType: 'Product', entityId: id, before: product, description: `Deleted product "${product.name}" (SKU ${product.sku})` })
+    invalidateReadCache()
     revalidatePath('/shop')
     revalidatePath('/admin/products')
     return { ok: true }

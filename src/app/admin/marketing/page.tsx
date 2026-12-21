@@ -36,7 +36,11 @@ export default async function AdminCampaignsPage() {
   const admin = await requireAdmin()
   const perms = await getMyPermissionCodes()
 
-  const campaigns = await query('SELECT * FROM "Campaign"')
+  // Newest 200 campaigns — an egress guardrail so the list's DB cost stays
+  // fixed as campaigns accumulate over the store's lifetime.
+  const campaigns = await query<any>(
+    'SELECT * FROM "Campaign" ORDER BY "createdAt" DESC LIMIT 200',
+  )
 
   const now = new Date()
   const activeCount = campaigns.filter((c) => c.active && new Date(c.startsAt) <= now && new Date(c.endsAt) >= now).length

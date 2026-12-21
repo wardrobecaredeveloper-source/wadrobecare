@@ -25,8 +25,11 @@ export default async function AdminConsultationAfterPage({
   const selectedId = typeof sp.selected === 'string' ? sp.selected : null
 
   // Sessions that have finished (COMPLETED = session done, summary to send)
-  // or are fully done (SUMMARY_SENT = summary published).
-  const sessions = await query('SELECT * FROM "ConsultationBooking"')
+  // or are fully done (SUMMARY_SENT = summary published) — filtered in SQL
+  // and capped so the page's DB cost stays fixed as bookings accumulate.
+  const sessions = await query<any>(
+    `SELECT * FROM "ConsultationBooking" WHERE status IN ('COMPLETED', 'SUMMARY_SENT') ORDER BY "createdAt" DESC LIMIT 200`,
+  )
 
   return (
     <AdminLayout

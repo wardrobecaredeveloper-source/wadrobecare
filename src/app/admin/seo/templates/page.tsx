@@ -5,7 +5,7 @@ import { AdminLayout } from '@/components/admin/admin-layout'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { getAllTemplates } from '@/lib/seo'
-import { query, queryOne } from '@/lib/db-pg'
+import { query, queryOne, num } from '@/lib/db-pg'
 import { SERVICES } from '@/lib/services-data'
 import { TemplatesManager } from './templates-manager'
 
@@ -22,37 +22,63 @@ export default async function SeoTemplatesPage() {
   const templates = await getAllTemplates()
 
   // Count empty fields across the catalogue — for the "Apply to all empty fields" pre-count.
-  // Wrapped in try/catch because the new SEO columns may not exist yet if the migration
-  // hasn't been applied. In that case, we fall back to counting only the pre-existing
-  // fields (seoTitle, seoDescription).
+  // Done with SQL COUNT(FILTER …) aggregates: one tiny result row instead of
+  // pulling every product/category row in full (the old SELECT * here was one
+  // of the biggest DB-egress hits on the admin side). Wrapped in try/catch
+  // because the new SEO columns may not exist yet if the migration hasn't
+  // been applied — the fallback counts only the pre-existing fields.
   let emptyCount = 0
 
-  // Categories — try with new columns, fall back without
-  let categories: any[] = []
+  // Categories — count empty fields in SQL
   try {
-    categories = await query('SELECT * FROM "Category"')
+    const c = await queryOne<any>(`
+      SELECT
+        COUNT(*) FILTER (WHERE "seoTitle" IS NULL OR "seoTitle" = '') AS "titleEmpty",
+        COUNT(*) FILTER (WHERE "seoDescription" IS NULL OR "seoDescription" = '') AS "descEmpty",
+        COUNT(*) FILTER (WHERE "seoH1" IS NULL OR "seoH1" = '') AS "h1Empty",
+        COUNT(*) FILTER (WHERE "seoIntroText" IS NULL OR "seoIntroText" = '') AS "introEmpty"
+      FROM "Category"`)
+    emptyCount += num(c?.titleEmpty) + num(c?.descEmpty) + num(c?.h1Empty) + num(c?.introEmpty)
   } catch {
-    categories = await query('SELECT * FROM "Category"')
-  }
-  for (const c of categories) {
-    if (!c.seoTitle) emptyCount++
-    if (!c.seoDescription) emptyCount++
-    if ((c as any).seoH1 === undefined ? true : !(c as any).seoH1) emptyCount++
-    if ((c as any).seoIntroText === undefined ? false : !(c as any).seoIntroText) emptyCount++
+    // Migration not applied — count only pre-existing fields
+    const c = await queryOne<any>(`
+      SELECT
+        COUNT(*) FILTER (WHERE "seoTitle" IS NULL OR "seoTitle" = '') AS "titleEmpty",
+        COUNT(*) FILTER (WHERE "seoDescription" IS NULL OR "seoDescription" = '') AS "descEmpty"
+      FROM "Category"`)
+    emptyCount += num(c?.titleEmpty) + num(c?.descEmpty)
   }
 
-  // Products — try with new columns, fall back without
-  let products: any[] = []
+  // Products — count empty fields in SQL. The "first image alt text" check
+  // uses a LATERAL join so no image rows travel back to the Worker either.
   try {
-    products = await query('SELECT * FROM "Product"')
+    const p = await queryOne<any>(`
+      SELECT
+        COUNT(*) FILTER (WHERE "seoTitle" IS NULL OR "seoTitle" = '') AS "titleEmpty",
+        COUNT(*) FILTER (WHERE "seoDescription" IS NULL OR "seoDescription" = '') AS "descEmpty",
+        COUNT(*) FILTER (WHERE "seoH1" IS NULL OR "seoH1" = '') AS "h1Empty",
+        COUNT(*) FILTER (WHERE img."altText" IS NULL OR img."altText" = '') AS "altEmpty"
+      FROM "Product" pr
+      LEFT JOIN LATERAL (
+        SELECT "altText" FROM "ProductImage" pi
+        WHERE pi."productId" = pr.id
+        ORDER BY pi.position ASC LIMIT 1
+      ) img ON true`)
+    emptyCount += num(p?.titleEmpty) + num(p?.descEmpty) + num(p?.h1Empty) + num(p?.altEmpty)
   } catch {
-    products = await query('SELECT * FROM "Product"')
-  }
-  for (const p of products) {
-    if (!p.seoTitle) emptyCount++
-    if (!p.seoDescription) emptyCount++
-    if ((p as any).seoH1 === undefined ? true : !(p as any).seoH1) emptyCount++
-    if (p.images[0] && !p.images[0].altText) emptyCount++
+    // Migration not applied — count only pre-existing fields
+    const p = await queryOne<any>(`
+      SELECT
+        COUNT(*) FILTER (WHERE "seoTitle" IS NULL OR "seoTitle" = '') AS "titleEmpty",
+        COUNT(*) FILTER (WHERE "seoDescription" IS NULL OR "seoDescription" = '') AS "descEmpty",
+        COUNT(*) FILTER (WHERE img."altText" IS NULL OR img."altText" = '') AS "altEmpty"
+      FROM "Product" pr
+      LEFT JOIN LATERAL (
+        SELECT "altText" FROM "ProductImage" pi
+        WHERE pi."productId" = pr.id
+        ORDER BY pi.position ASC LIMIT 1
+      ) img ON true`)
+    emptyCount += num(p?.titleEmpty) + num(p?.descEmpty) + num(p?.altEmpty)
   }
 
   // Overrides — try, fall back to empty list if table doesn't exist

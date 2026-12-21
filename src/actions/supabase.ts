@@ -19,8 +19,19 @@ async function getSupabaseServer() {
   return { supabaseServer, PRODUCT_IMAGES_BUCKET }
 }
 
-const MAX_FILE_SIZE = 5 * 1024 * 1024 // 5MB
+const MAX_FILE_SIZE = 5 * 1024 * 1024 // 5MB (Supabase path)
 const ALLOWED_TYPES = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/gif']
+
+/**
+ * Inline-base64 fallback cap. Images stored as data: URIs in ProductImage
+ * live in the database and ride along on EVERY storefront query — one 2 MB
+ * upload used to add megabytes to the shop page payload and burn through the
+ * DB egress allowance (Neon free tier caps egress at ~5 GB/month).
+ * The 22 legacy blobs were already extracted to /products/*.jpg files; this
+ * cap makes sure no new large ones can enter the database. Small thumbnails
+ * (≤ 200 KB) are still accepted inline as a last-resort fallback.
+ */
+const MAX_INLINE_FALLBACK_SIZE = 200 * 1024 // 200KB
 
 export type UploadResult = {
   ok: boolean
@@ -95,8 +106,19 @@ export async function adminUploadProductImage(file: File): Promise<UploadResult>
   // (Works on any platform, including read-only filesystems like Cloudflare
   //  Workers. The image is stored inline in the ProductImage.url column as
   //  `data:image/jpeg;base64,...`. Browsers and <img> tags render data URLs
-  //  natively. The URL length stays under the Postgres text limit for
-  //  images up to ~5 MB.)
+  //  natively.)
+  //
+  //  EGRESS GUARD: base64 grows the file by ~37%, and every row stored this
+  //  way is transferred out of the database on every storefront query that
+  //  touches it. Reject anything above MAX_INLINE_FALLBACK_SIZE — ask the
+  //  admin to compress instead. This is what keeps the DB-egress budget safe
+  //  when no external storage (Supabase/R2) is configured.
+  if (file.size > MAX_INLINE_FALLBACK_SIZE) {
+    return {
+      ok: false,
+      error: `Image is ${(file.size / 1024).toFixed(0)} KB — too large to store inline (max ${MAX_INLINE_FALLBACK_SIZE / 1024} KB without cloud storage). Please compress it first (export as JPG/WebP around 70-80% quality, or resize to ~1200px) and upload again. Large images stored in the database inflate every page load and can exhaust the database's monthly data-transfer allowance.`,
+    }
+  }
   try {
     const bytes = await file.arrayBuffer()
     // Convert to base64 in chunks to avoid call-stack overflow on large files

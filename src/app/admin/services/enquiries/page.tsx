@@ -1,7 +1,7 @@
 import Link from 'next/link'
 import { requireStaffWithPermission } from '@/lib/permissions'
 import { getMyPermissionCodes } from '@/lib/permissions'
-import { query, queryOne } from '@/lib/db-pg'
+import { query, queryOne, num } from '@/lib/db-pg'
 import { AdminLayout } from '@/components/admin/admin-layout'
 import { Card, CardContent } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
@@ -45,11 +45,18 @@ export default async function AdminServiceEnquiriesPage({
   const statusFilter = typeof sp.status === 'string' ? sp.status : undefined
   const serviceFilter = typeof sp.service === 'string' ? sp.service : undefined
 
-  const enquiries = await query('SELECT * FROM "ServiceEnquiry"')
+  // Latest 200 enquiries — the log grows with every service enquiry forever;
+  // an unbounded SELECT * here would grow DB egress month over month. The
+  // true total comes from a COUNT so the header stays accurate beyond 200.
+  const enquiries = await query<any>(
+    'SELECT * FROM "ServiceEnquiry" ORDER BY "createdAt" DESC LIMIT 200',
+  )
+  const totalRow = await queryOne<any>('SELECT COUNT(*) AS c FROM "ServiceEnquiry"')
+  const totalEnquiries = num(totalRow?.c)
 
   // Stats
   const stats = {
-    total: enquiries.length,
+    total: totalEnquiries,
     new: enquiries.filter((e) => e.status === 'NEW').length,
     inProgress: enquiries.filter((e) =>
       ['CONTACTED', 'SCHEDULED', 'IN_PROGRESS'].includes(e.status),
@@ -60,7 +67,7 @@ export default async function AdminServiceEnquiriesPage({
   return (
     <AdminLayout
       title="Service Enquiries"
-      description={`${enquiries.length} enquiries · ${stats.new} new · ${stats.inProgress} in progress · ${stats.completed} completed`}
+      description={`${totalEnquiries} enquiries${totalEnquiries > enquiries.length ? ` (showing latest 200)` : ''} · ${stats.new} new · ${stats.inProgress} in progress · ${stats.completed} completed`}
       permissions={perms}
     >
       {/* Stat cards */}

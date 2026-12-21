@@ -20,6 +20,7 @@ import { salePrice, itemPct, discountPercent } from '@/lib/deals/pricing'
 import { saleFor, currentPrice as dealCurrentPrice, repriceLine } from '@/lib/deals/reprice'
 import { DEFAULT_SETTINGS, type Sale, type SaleItem, type SaleProduct, type DealSettings } from '@/lib/deals/types'
 import { query, queryOne, num } from '@/lib/db-pg'
+import { invalidateReadCache } from '@/lib/ttl-cache'
 
 export { salePrice, itemPct, discountPercent, inForce, effectiveStatus, findConflicts, repriceLine, DEFAULT_SETTINGS }
 export type { Sale, SaleItem, SaleProduct, DealSettings }
@@ -144,9 +145,12 @@ async function getActiveSales(): Promise<CachedSale[]> {
   }
 }
 
-/** Invalidate the cache after campaign changes. */
+/** Invalidate the cache after campaign changes.
+ * Also drops the storefront read-cache (categories, featured, campaign
+ * pricing snapshot) so new prices show immediately in this isolate. */
 export function invalidateSaleCache() {
   saleCache = null
+  invalidateReadCache()
 }
 
 // ─── Price rounding ──────────────────────────────────────────────────────────

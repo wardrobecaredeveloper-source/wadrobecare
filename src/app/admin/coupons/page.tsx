@@ -37,6 +37,7 @@ export default async function AdminCouponsPage({
   const coupons = await query<any>(`
     SELECT * FROM "Coupon"
     ORDER BY "createdAt" DESC
+    LIMIT 200
   `)
 
   const now = new Date()

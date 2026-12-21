@@ -138,15 +138,18 @@ export async function buildDuplicateMaps(): Promise<{ titles: Record<string, num
     if (n) m[n] = (m[n] || 0) + 1
   }
 
-  // Categories — uses pre-existing columns only (safe before/after migration)
-  const cats = await query('SELECT * FROM "Category"')
+  // Categories — only the columns the duplicate check actually reads.
+  // Never SELECT * here: this runs on every SEO manager page load.
+  const cats = await query('SELECT name, "seoTitle", "seoDescription" FROM "Category"')
   for (const c of cats) {
     bump(titles, c.seoTitle || c.name)
     bump(descs, c.seoDescription || '')
   }
 
-  // Products — uses pre-existing columns only
-  const products = await query('SELECT * FROM "Product"')
+  // Products — same. Pulling 592 full rows (with multi-KB descriptions) on
+  // every SEO page load was a real DB-egress hog; three slim columns is all
+  // the duplicate map needs.
+  const products = await query('SELECT name, "seoTitle", "seoDescription" FROM "Product"')
   for (const p of products) {
     bump(titles, p.seoTitle || p.name)
     bump(descs, p.seoDescription || '')
@@ -160,7 +163,7 @@ export async function buildDuplicateMaps(): Promise<{ titles: Record<string, num
 
   // Static page overrides — SeoOverride table may not exist if migration not applied yet
   try {
-    const overrides = await query('SELECT * FROM "SeoOverride"')
+    const overrides = await query('SELECT name, "seoTitle", "seoDescription" FROM "SeoOverride"')
     for (const o of overrides) {
       bump(titles, o.seoTitle || o.name)
       bump(descs, o.seoDescription || '')

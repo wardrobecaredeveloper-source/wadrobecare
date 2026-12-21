@@ -2,6 +2,7 @@ import { query } from '@/lib/db-pg'
 import type { MetadataRoute } from 'next'
 import { SERVICES } from '@/lib/services-data'
 import { STATIC_PAGES } from '@/lib/seo'
+import { cached } from '@/lib/ttl-cache'
 
 export const dynamic = 'force-dynamic'
 
@@ -29,6 +30,13 @@ export const dynamic = 'force-dynamic'
  * and after the migration is applied.
  */
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
+  // Crawlers re-fetch /sitemap.xml often; the DB rows behind it are small but
+  // the queries add up against the DB egress allowance. Cached 5 minutes per
+  // isolate — search engines tolerate multi-minute sitemap staleness fine.
+  return cached('sitemap:xml', 300_000, () => buildSitemap())
+}
+
+async function buildSitemap(): Promise<MetadataRoute.Sitemap> {
   const baseUrl = 'https://wardrobecare.com.ng'
 
   // ── SeoOverride table — may not exist if migration hasn't been applied ──

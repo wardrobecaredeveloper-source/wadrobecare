@@ -21,20 +21,23 @@ export default async function SeoSitemapPage() {
   await requireSuperAdmin()
   const perms = await getMyPermissionCodes()
 
-  // Categories — try with new columns, fall back without
+  // Categories — slim columns (only the sitemap flags + display fields are
+  // used below; the old SELECT * pulled every row of text for nothing).
+  // try/catch fallback covers a DB where the SEO migration isn't applied yet.
   let categories: any[] = []
   try {
-    categories = await query('SELECT * FROM "Category"')
+    categories = await query('SELECT id, name, slug, "inSitemap", noindex FROM "Category"')
   } catch {
-    categories = await query('SELECT * FROM "Category"')
+    categories = (await query('SELECT id, name, slug FROM "Category"')).map((c: any) => ({ ...c, inSitemap: true, noindex: false }))
   }
 
-  // Products — try with new columns, fall back without
+  // Products — same slimming: 592 rows × (inSitemap, noindex) instead of the
+  // full table with multi-KB descriptions.
   let products: any[] = []
   try {
-    products = await query('SELECT * FROM "Product"')
+    products = await query('SELECT id, name, slug, "inSitemap", noindex FROM "Product"')
   } catch {
-    products = await query('SELECT * FROM "Product"')
+    products = (await query('SELECT id, name, slug FROM "Product"')).map((p: any) => ({ ...p, inSitemap: true, noindex: false }))
   }
 
   // Overrides — try, fall back to empty list if table doesn't exist

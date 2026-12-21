@@ -78,13 +78,18 @@ type OverrideRow = {
 }[]
 
 async function fetchCategories(): Promise<CategoryRow[]> {
+  // Slim column list — SELECT * was pulling every category row in full on
+  // every SEO manager page load (description text included) for no reason.
+  const COLS = `id, name, slug, description, "parentId",
+    "seoTitle", "seoDescription", "seoH1", "seoIntroText", "seoOgImage",
+    noindex, "inSitemap", active`
   try {
     // Try with the new SEO columns
-    return await query('SELECT * FROM "Category"') as CategoryRow[]
+    return await query(`SELECT ${COLS} FROM "Category"`) as CategoryRow[]
   } catch (e: any) {
     // Migration not applied — fall back to pre-existing columns
     console.warn('[seo-queries] new Category columns missing, using fallback:', e?.message?.slice(0, 100))
-    const rows = await query('SELECT * FROM "Category"') as any[]
+    const rows = await query('SELECT id, name, slug, description, "parentId", active, "seoTitle", "seoDescription" FROM "Category"') as any[]
     // Apply defaults for the new columns
     return rows.map((r) => ({
       ...r,
@@ -98,11 +103,17 @@ async function fetchCategories(): Promise<CategoryRow[]> {
 }
 
 async function fetchProducts(): Promise<ProductRow[]> {
+  // Slim column list, same rationale as fetchCategories. description is
+  // truncated (LEFT 200) because only the first 160 chars are ever used as
+  // the seoDescription fallback — the full multi-KB text was pure egress.
+  const COLS = `id, name, slug, LEFT(description, 200) AS description,
+    "seoTitle", "seoDescription", "seoH1", ogImage, noindex, "inSitemap",
+    published, status`
   try {
-    return await query('SELECT * FROM "Product"') as ProductRow[]
+    return await query(`SELECT ${COLS} FROM "Product"`) as ProductRow[]
   } catch (e: any) {
     console.warn('[seo-queries] new Product columns missing, using fallback:', e?.message?.slice(0, 100))
-    const rows = await query('SELECT * FROM "Product"') as any[]
+    const rows = await query('SELECT id, name, slug, LEFT(description, 200) AS description, published, status, "seoTitle", "seoDescription", ogImage FROM "Product"') as any[]
     return rows.map((r) => ({
       ...r,
       seoH1: null,

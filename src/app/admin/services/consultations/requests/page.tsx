@@ -26,11 +26,17 @@ export default async function AdminConsultationRequestsPage({
   const statusFilter = typeof sp.status === 'string' ? sp.status : 'all'
   const selectedId = typeof sp.selected === 'string' ? sp.selected : null
 
-  // Load all active bookings (exclude HELD — those are pending/expired holds).
-  const bookings = await query('SELECT * FROM "ConsultationBooking"')
+  // Load bookings — newest first, capped at 200. The table grows with every
+  // booking; an unbounded fetch would grow DB egress without bound.
+  const bookings = await query<any>(
+    'SELECT * FROM "ConsultationBooking" ORDER BY "createdAt" DESC LIMIT 200',
+  )
 
-  // Stylist options — staff users only (any role except CUSTOMER).
-  const stylists = await query('SELECT * FROM "User"')
+  // Stylist options — staff users only (any role except CUSTOMER). Slim
+  // columns: the old SELECT * pulled every user row (customers included).
+  const stylists = await query<any>(
+    `SELECT id, name, email, role FROM "User" WHERE role <> 'CUSTOMER' ORDER BY name ASC`,
+  )
 
   // Stats for the top cards
   const stats = {

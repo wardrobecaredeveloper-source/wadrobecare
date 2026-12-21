@@ -24,8 +24,12 @@ export default async function AdminConsultationSessionPage({
   const sp = await searchParams
   const selectedId = typeof sp.selected === 'string' ? sp.selected : null
 
-  // Confirmed or in-session bookings only.
-  const sessions = await query('SELECT * FROM "ConsultationBooking"')
+  // Confirmed or in-session bookings only — filtered in SQL (was fetching
+  // every booking row then discarding most of them; fat booking rows are the
+  // egress cost here, so filter + cap at the DB).
+  const sessions = await query<any>(
+    `SELECT * FROM "ConsultationBooking" WHERE status IN ('CONFIRMED', 'IN_SESSION') ORDER BY "createdAt" DESC LIMIT 100`,
+  )
 
   // Fees (for extra-time billing).
   const settings = await queryOne(`SELECT * FROM "ConsultationServiceSetting" WHERE id = 'singleton'`)

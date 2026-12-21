@@ -2,6 +2,7 @@
 // import type { Prisma } from '@prisma/client'
 import { query, queryOne, num, numOrNull } from '@/lib/db-pg'
 import { resolveCategorySlug } from '@/lib/category-hubs'
+import { cached } from '@/lib/ttl-cache'
 
 // ============================================================
 // CATALOGUE QUERIES
@@ -169,10 +170,13 @@ async function attachProductRelations(products: Record<string, any>[]): Promise<
   const productIds = products.map(p => p.id)
   const categoryIds = [...new Set(products.map(p => p.categoryId).filter(Boolean))] as string[]
 
-  // Fetch images (all products at once)
+  // Fetch images (all products at once).
+  // data: URI rows are deliberately excluded: base64 blobs stored inline in
+  // the DB bloat every payload that touches them (the DB-egress lesson — see
+  // the 5 GB Neon cap). Admin forms still see them; the storefront skips them.
   const imageRows = await query(
     `SELECT id, "productId", url, "altText", position FROM "ProductImage"
-     WHERE "productId" = ANY($1::text[]) ORDER BY position ASC`,
+     WHERE "productId" = ANY($1::text[]) AND url NOT LIKE 'data:%' ORDER BY position ASC`,
     [productIds],
   )
   const imagesByProduct: Record<string, any[]> = {}
@@ -183,11 +187,13 @@ async function attachProductRelations(products: Record<string, any>[]): Promise<
     })
   }
 
-  // Fetch variants (all products at once)
+  // Fetch variants (all products at once). Variant imageUrl with a data:
+  // URI is skipped for the same egress reason as product images above.
   const variantRows = await query(
     `SELECT id, "productId", size, color, sku, price, stock, "reservedStock",
             "lowStockThreshold", "weightKg", "imageUrl", "createdAt", "updatedAt"
-     FROM "ProductVariant" WHERE "productId" = ANY($1::text[])`,
+     FROM "ProductVariant" WHERE "productId" = ANY($1::text[])
+       AND ("imageUrl" IS NULL OR "imageUrl" NOT LIKE 'data:%')`,
     [productIds],
   )
   const variantsByProduct: Record<string, any[]> = {}
@@ -249,22 +255,26 @@ const CATEGORY_COLUMNS = `id, name, slug, description, "parentId", image, "order
   active, "seoTitle", "seoDescription", "seoKeywords", "createdAt", "updatedAt"`
 
 export async function getCategories() {
-  const parents = await query(`SELECT ${CATEGORY_COLUMNS} FROM "Category" WHERE "parentId" IS NULL ORDER BY "order" ASC`)
-  const parentIds = parents.map((c: any) => c.id)
-  let children: any[] = []
-  if (parentIds.length > 0) {
-    children = await query(`SELECT ${CATEGORY_COLUMNS} FROM "Category" WHERE "parentId" = ANY($1::text[]) ORDER BY name ASC`, [parentIds])
-  }
-  const childrenByParent: Record<string, any[]> = {}
-  for (const c of children) {
-    const mapped = mapCategoryRow(c)
-    if (!childrenByParent[c.parentId]) childrenByParent[c.parentId] = []
-    childrenByParent[c.parentId].push(mapped)
-  }
-  return parents.map((p: any) => ({
-    ...mapCategoryRow(p),
-    children: childrenByParent[p.id] || [],
-  }))
+  // Cached 60s per isolate — the category tree is rendered by the homepage
+  // and the shop on every request; this is one of the biggest DB egress savers.
+  return cached('catalogue:category-tree', 60_000, async () => {
+    const parents = await query(`SELECT ${CATEGORY_COLUMNS} FROM "Category" WHERE "parentId" IS NULL ORDER BY "order" ASC`)
+    const parentIds = parents.map((c: any) => c.id)
+    let children: any[] = []
+    if (parentIds.length > 0) {
+      children = await query(`SELECT ${CATEGORY_COLUMNS} FROM "Category" WHERE "parentId" = ANY($1::text[]) ORDER BY name ASC`, [parentIds])
+    }
+    const childrenByParent: Record<string, any[]> = {}
+    for (const c of children) {
+      const mapped = mapCategoryRow(c)
+      if (!childrenByParent[c.parentId]) childrenByParent[c.parentId] = []
+      childrenByParent[c.parentId].push(mapped)
+    }
+    return parents.map((p: any) => ({
+      ...mapCategoryRow(p),
+      children: childrenByParent[p.id] || [],
+    }))
+  })
 }
 
 export async function getAllCategories() {
@@ -339,6 +349,7 @@ export type HubData = {
 }
 
 export async function getHubData(rootSlug: string, groups: { label: string; subs: { slug: string; label: string; description: string }[] }[]): Promise<HubData> {
+  return cached(`catalogue:hub:${rootSlug}`, 60_000, async () => {
   const sections = await Promise.all(
     groups.flatMap((group) =>
       group.subs.map(async (sub) => {
@@ -350,7 +361,7 @@ export async function getHubData(rootSlug: string, groups: { label: string; subs
           [category.id],
         )
         const imageRows = prodRows.length > 0
-          ? await query(`SELECT "productId", url, "altText", position FROM "ProductImage" WHERE "productId" = ANY($1::text[]) ORDER BY position ASC`, [prodRows.map(p => p.id)])
+          ? await query(`SELECT "productId", url, "altText", position FROM "ProductImage" WHERE "productId" = ANY($1::text[]) AND url NOT LIKE 'data:%' ORDER BY position ASC`, [prodRows.map(p => p.id)])
           : []
         const imagesByProduct: Record<string, any> = {}
         for (const img of imageRows) { imagesByProduct[img.productId] = img }
@@ -388,6 +399,7 @@ export async function getHubData(rootSlug: string, groups: { label: string; subs
     totalCategories: dataGroups.reduce((sum, group) => sum + group.sections.length, 0),
     groups: dataGroups,
   }
+  })
 }
 
 export async function getProducts(params: {
@@ -500,8 +512,11 @@ export async function getProducts(params: {
 async function attachCampaignPrices(products: any[]) {
   if (products.length === 0) return
   try {
-    // Pull all LIVE/SCHEDULED sales + their items, in one query
-    const salesRows = await query<any>(`
+    // Pull all LIVE/SCHEDULED sales + their items, in one query.
+    // Cached 30s per isolate — this query runs on EVERY storefront listing;
+    // the cache keeps a burst of visitors to a single DB round trip.
+    // invalidateSaleCache() clears it when campaigns change.
+    const salesRows = await cached('campaign:active-pricing', 30_000, () => query<any>(`
       SELECT s.id AS "saleId", s.name AS "saleName", s."defaultPct", s.status, s."startsAt", s."endsAt", s."endedAt", s.kind,
              COALESCE((
                SELECT json_agg(json_build_object('productId', si."productId", 'pct', si.pct))
@@ -509,7 +524,7 @@ async function attachCampaignPrices(products: any[]) {
              ), '[]') AS items
       FROM "Sale" s
       WHERE s.status IN ('LIVE', 'SCHEDULED')
-    `)
+    `))
     if (!salesRows || salesRows.length === 0) return
 
     // Build a productId → { pct, saleName } map. First match wins. Prefer
@@ -578,33 +593,37 @@ export async function getProductBySlug(slug: string) {
 }
 
 export async function getFeaturedProducts(limit = 8) {
-  const rows = await query(
-    `SELECT ${PRODUCT_COLUMNS} FROM "Product" p
-     WHERE p.featured = true AND p.published = true
-       AND p."categoryId" NOT IN (SELECT id FROM "Category" WHERE slug IN ('innerwear', 'pyjamas'))
-       AND p.name NOT ILIKE '%underwear%' AND p.name NOT ILIKE '%boxer%'
-     ORDER BY p."createdAt" DESC LIMIT $1`,
-    [limit],
-  )
-  const products = rows.map(mapProductRow)
-  await attachProductRelations(products)
-  await attachCampaignPrices(products)
-  return products
+  return cached(`catalogue:featured:${limit}`, 60_000, async () => {
+    const rows = await query(
+      `SELECT ${PRODUCT_COLUMNS} FROM "Product" p
+       WHERE p.featured = true AND p.published = true
+         AND p."categoryId" NOT IN (SELECT id FROM "Category" WHERE slug IN ('innerwear', 'pyjamas'))
+         AND p.name NOT ILIKE '%underwear%' AND p.name NOT ILIKE '%boxer%'
+       ORDER BY p."createdAt" DESC LIMIT $1`,
+      [limit],
+    )
+    const products = rows.map(mapProductRow)
+    await attachProductRelations(products)
+    await attachCampaignPrices(products)
+    return products
+  })
 }
 
 export async function getNewArrivals(limit = 12) {
-  const rows = await query(
-    `SELECT ${PRODUCT_COLUMNS} FROM "Product" p
-     WHERE p.published = true
-       AND p."categoryId" NOT IN (SELECT id FROM "Category" WHERE slug IN ('innerwear', 'pyjamas'))
-       AND p.name NOT ILIKE '%underwear%' AND p.name NOT ILIKE '%boxer%'
-     ORDER BY p."createdAt" DESC LIMIT $1`,
-    [limit],
-  )
-  const products = rows.map(mapProductRow)
-  await attachProductRelations(products)
-  await attachCampaignPrices(products)
-  return products
+  return cached(`catalogue:new-arrivals:${limit}`, 60_000, async () => {
+    const rows = await query(
+      `SELECT ${PRODUCT_COLUMNS} FROM "Product" p
+       WHERE p.published = true
+         AND p."categoryId" NOT IN (SELECT id FROM "Category" WHERE slug IN ('innerwear', 'pyjamas'))
+         AND p.name NOT ILIKE '%underwear%' AND p.name NOT ILIKE '%boxer%'
+       ORDER BY p."createdAt" DESC LIMIT $1`,
+      [limit],
+    )
+    const products = rows.map(mapProductRow)
+    await attachProductRelations(products)
+    await attachCampaignPrices(products)
+    return products
+  })
 }
 
 export async function getRelatedProducts(productId: string, categoryId: string, limit = 4) {
@@ -633,19 +652,25 @@ export async function getAdminSettings() {
 }
 
 export async function getActiveBanners() {
-  return query(
-    `SELECT * FROM "PromotionalBanner" WHERE active = true\n     AND ("startsAt" IS NULL OR "startsAt" <= NOW())\n     AND ("endsAt" IS NULL OR "endsAt" >= NOW())\n     ORDER BY "order" ASC`,
+  return cached('catalogue:active-banners', 60_000, () =>
+    query(
+      `SELECT * FROM "PromotionalBanner" WHERE active = true\n     AND ("startsAt" IS NULL OR "startsAt" <= NOW())\n     AND ("endsAt" IS NULL OR "endsAt" >= NOW())\n     ORDER BY "order" ASC`,
+    ),
   )
 }
 
 export async function getFAQs(category?: string) {
   if (category) {
-    return query(
-      `SELECT * FROM "FAQ" WHERE published = true AND category = $1 ORDER BY "order" ASC, "createdAt" ASC`,
-      [category],
+    return cached(`catalogue:faqs:${category}`, 60_000, () =>
+      query(
+        `SELECT * FROM "FAQ" WHERE published = true AND category = $1 ORDER BY "order" ASC, "createdAt" ASC`,
+        [category],
+      ),
     )
   }
-  return query(`SELECT * FROM "FAQ" WHERE published = true ORDER BY "order" ASC, "createdAt" ASC`)
+  return cached('catalogue:faqs:all', 60_000, () =>
+    query(`SELECT * FROM "FAQ" WHERE published = true ORDER BY "order" ASC, "createdAt" ASC`),
+  )
 }
 
 // ============================================================

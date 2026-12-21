@@ -1,6 +1,7 @@
 'use server'
 import { getDb } from '@/lib/db-lazy'
 import { query, queryOne, num } from '@/lib/db-pg'
+import { invalidateReadCache } from '@/lib/ttl-cache'
 
 /**
  * Admin server actions for all NEW entities introduced in the dashboard upgrade.
@@ -223,6 +224,7 @@ export async function adminCreateCategory(input: Record<string, any>) {
       after: { name: created.name, slug: created.slug },
       description: `Created category "${created.name}"`,
     })
+    invalidateReadCache()
     revalidatePath('/admin/categories')
     return { ok: true, id: created.id }
   } catch (e: any) {
@@ -264,6 +266,7 @@ export async function adminUpdateCategory(id: string, input: Record<string, any>
       after: { name: data.name, slug: data.slug, featured: data.featured },
       description: `Updated category "${data.name}"`,
     })
+    invalidateReadCache()
     revalidatePath('/admin/categories')
     return { ok: true }
   } catch (e: any) {
@@ -287,6 +290,7 @@ export async function adminDeleteCategory(id: string) {
       before: cat,
       description: `Deleted category "${cat.name}"`,
     })
+    invalidateReadCache()
     revalidatePath('/admin/categories')
     return { ok: true }
   } catch (e: any) {
@@ -317,6 +321,7 @@ export async function adminReorderCategory(id: string, direction: 'up' | 'down')
       entityId: id,
       description: `Moved category "${cat.name}" ${direction}`,
     })
+    invalidateReadCache()
     revalidatePath('/admin/categories')
     return { ok: true }
   } catch (e: any) {
@@ -1136,6 +1141,7 @@ export async function adminCreateBanner(input: Record<string, any>) {
       entityId: created.id,
       description: `Created banner "${created.title}"`,
     })
+    invalidateReadCache()
     revalidatePath('/admin/banners')
     return { ok: true, id: created.id }
   } catch (e: any) {
@@ -1173,6 +1179,7 @@ export async function adminUpdateBanner(id: string, input: Record<string, any>) 
       entityId: id,
       description: `Updated banner "${data.title}"`,
     })
+    invalidateReadCache()
     revalidatePath('/admin/banners')
     return { ok: true }
   } catch (e: any) {
@@ -1193,6 +1200,7 @@ export async function adminDeleteBanner(id: string) {
       entityId: id,
       description: `Deleted banner "${b.title}"`,
     })
+    invalidateReadCache()
     revalidatePath('/admin/banners')
     return { ok: true }
   } catch (e: any) {
@@ -1228,6 +1236,7 @@ export async function adminCreateFaq(input: Record<string, any>) {
       entityId: created.id,
       description: `Created FAQ "${data.question.slice(0, 50)}…"`,
     })
+    invalidateReadCache()
     revalidatePath('/admin/faqs')
     return { ok: true, id: created.id }
   } catch (e: any) {
@@ -1252,6 +1261,7 @@ export async function adminUpdateFaq(id: string, input: Record<string, any>) {
       entityId: id,
       description: `Updated FAQ`,
     })
+    invalidateReadCache()
     revalidatePath('/admin/faqs')
     return { ok: true }
   } catch (e: any) {
@@ -1270,6 +1280,7 @@ export async function adminDeleteFaq(id: string) {
       entityId: id,
       description: `Deleted FAQ`,
     })
+    invalidateReadCache()
     revalidatePath('/admin/faqs')
     return { ok: true }
   } catch (e: any) {

@@ -33,13 +33,20 @@ export default async function AdminConsultationCalendarPage({
 
   const days = weekChips(monday)
 
-  // Stylists (staff users, excluding customer)
-  const stylists = await query('SELECT * FROM "User"')
+  // Stylists (staff users, excluding customer) — slim columns; the old
+  // SELECT * pulled every user row including customers.
+  const stylists = await query<any>(
+    `SELECT id, name, email, role FROM "User" WHERE role <> 'CUSTOMER' ORDER BY name ASC`,
+  )
 
   // Load all bookings for this week (Mon–Sat, all times)
   const startDate = new Date(days[0].key + 'T00:00:00Z')
   const endDate = new Date(days[5].key + 'T23:59:59Z')
-  const bookings = await query('SELECT * FROM "ConsultationBooking"')
+  // Bookings for the week grid — newest slot dates first, capped at 500 as
+  // an egress guardrail (a consultation business won't outgrow that soon).
+  const bookings = await query<any>(
+    'SELECT * FROM "ConsultationBooking" ORDER BY "slotDate" DESC LIMIT 500',
+  )
 
   // Blocked slots for this week
   const blocked = await query('SELECT * FROM "ConsultationBlockedSlot"')

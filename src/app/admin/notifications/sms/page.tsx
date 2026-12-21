@@ -1,6 +1,6 @@
 import { requireAdmin } from '@/lib/session'
 import { getMyPermissionCodes } from '@/lib/permissions'
-import { query, queryOne } from '@/lib/db-pg'
+import { query, queryOne, num } from '@/lib/db-pg'
 import { AdminLayout } from '@/components/admin/admin-layout'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
@@ -29,11 +29,18 @@ export default async function SmsDiagnosticPage() {
   // AdminSettings phone fields — where the owner phone would come from if env isn't set
   const settings = await queryOne('SELECT * FROM "AdminSettings" LIMIT 1')
 
-  // Most recent SMS attempts from SmsLog
-  const recent = await query('SELECT * FROM "SmsLog"')
-
-  const sent = recent.filter((r) => r.ok).length
-  const failed = recent.length - sent
+  // Most recent SMS attempts from SmsLog — capped to the 30 rows the table
+  // actually shows. The log grows forever (every order SMS, every test), so
+  // transferring the whole table on each visit was a DB-egress bomb; totals
+  // are now computed in SQL instead of from the fetched array.
+  const recent = await query<any>(
+    'SELECT * FROM "SmsLog" ORDER BY "createdAt" DESC LIMIT 30',
+  )
+  const totals = await queryOne<any>(
+    'SELECT COUNT(*) FILTER (WHERE ok) AS sent, COUNT(*) FILTER (WHERE NOT ok) AS failed FROM "SmsLog"',
+  )
+  const sent = num(totals?.sent)
+  const failed = num(totals?.failed)
   const last = recent[0]
 
   // Resolve the recipient phone we'd use right now (for the test panel default)
