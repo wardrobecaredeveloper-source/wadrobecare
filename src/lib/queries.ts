@@ -769,7 +769,7 @@ export async function getTopProducts(limit = 5, sinceDays: number | null = null)
     params.push(since)
   }
   const paramIdx = params.length + 1
-  return query(
+  const rows = await query(
     `SELECT "productId", "productName", "productSlug", "productImage",
             SUM(quantity) as "totalQuantity", SUM("totalPrice") as "totalRevenue",
             COUNT(*) as "orderCount"
@@ -779,6 +779,24 @@ export async function getTopProducts(limit = 5, sinceDays: number | null = null)
      ORDER BY "totalQuantity" DESC LIMIT $${paramIdx}`,
     [...params, limit],
   )
+  // Normalize to the shape the dashboard / analytics / TopProductsBarChart
+  // render: they read Prisma-style `_sum` and `_count` fields. Raw pg rows
+  // never have those — reading p._sum.quantity off them was the 500 that
+  // killed /admin and /admin/analytics the moment one order existed.
+  return rows.map((r: any) => ({
+    productId: r.productId,
+    productName: r.productName,
+    productSlug: r.productSlug,
+    productImage: r.productImage,
+    totalQuantity: Number(r.totalQuantity) || 0,
+    totalRevenue: num(r.totalRevenue),
+    orderCount: Number(r.orderCount) || 0,
+    _sum: {
+      quantity: Number(r.totalQuantity) || 0,
+      totalPrice: num(r.totalRevenue),
+    },
+    _count: Number(r.orderCount) || 0,
+  }))
 }
 
 export async function getSalesByCategory() {
