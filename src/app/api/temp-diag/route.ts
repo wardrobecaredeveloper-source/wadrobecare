@@ -153,5 +153,18 @@ export async function GET() {
     out.saleItems = { ok: false, error: String(e?.message ?? e).slice(0, 300) }
   }
 
+  // ── 7. Sale status ground truth ──
+  try {
+    const sales = await query<any>(
+      `SELECT id, name, status, "startsAt", "endsAt" FROM "Sale" ORDER BY "createdAt" DESC LIMIT 10`,
+    )
+    out.sales = sales.map((s: any) => ({
+      id: s.id, name: s.name, status: s.status,
+      startsAt: String(s.startsAt), endsAt: String(s.endsAt),
+    }))
+  } catch (e: any) {
+    out.salesError = String(e?.message ?? e).slice(0, 300)
+  }
+
   return NextResponse.json(out)
 }
