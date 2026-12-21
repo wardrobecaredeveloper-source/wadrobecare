@@ -1,9 +1,9 @@
 'use client'
 
-import { useState, useTransition } from 'react'
+import { useMemo, useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
-import { Loader2, Save, Send, Check, X, Trash2 } from 'lucide-react'
+import { Loader2, Save, Send, Check, X, Trash2, Plus, Search } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
@@ -29,6 +29,7 @@ type SaleItem = {
   reason: string | null
   note: string | null
   flawPhotoUrl: string | null
+  isNew?: boolean
   product: {
     id: string
     name: string
@@ -37,6 +38,15 @@ type SaleItem = {
     images: { url: string }[]
     category: { name: string } | null
   }
+}
+
+type CatalogueProduct = {
+  id: string
+  name: string
+  price: number
+  published: boolean
+  imageUrl: string | null
+  categoryName: string | null
 }
 
 type SaleEvent = {
@@ -88,11 +98,13 @@ type DealSettings = {
 
 export function SaleEditor({
   sale,
+  catalogue,
   dealReasons,
   dealSettings,
   canApprove,
 }: {
   sale: Sale
+  catalogue: CatalogueProduct[]
   dealReasons: DealReason[]
   dealSettings: DealSettings
   canApprove: boolean
@@ -113,6 +125,16 @@ export function SaleEditor({
   // Step 2: products
   const [items, setItems] = useState<SaleItem[]>(sale.items)
   const [defaultPct, setDefaultPct] = useState(sale.defaultPct)
+  const [pickerQuery, setPickerQuery] = useState('')
+
+  const addedIds = useMemo(() => new Set(items.map((i) => i.productId)), [items])
+  const pickerResults = useMemo(() => {
+    const needle = pickerQuery.trim().toLowerCase()
+    return catalogue
+      .filter((p) => !addedIds.has(p.id))
+      .filter((p) => needle === '' || p.name.toLowerCase().includes(needle))
+      .slice(0, 40)
+  }, [catalogue, pickerQuery, addedIds])
 
   // Step 4: homepage rules
   const [home, setHome] = useState(sale.home)
@@ -162,8 +184,10 @@ export function SaleEditor({
           flawPhotoUrl: i.flawPhotoUrl ?? undefined,
         })),
       })
-      if (r.ok) toast.success(`${r.count} products saved.`)
-      else toast.error(r.error)
+      if (r.ok) {
+        toast.success(`${r.count} products saved.`)
+        setItems((prev) => prev.map((it) => ({ ...it, isNew: false })))
+      } else toast.error(r.error)
     })
   }
 
@@ -215,6 +239,31 @@ export function SaleEditor({
 
   function removeItem(index: number) {
     setItems((prev) => prev.filter((_, i) => i !== index))
+  }
+
+  function addProduct(p: CatalogueProduct) {
+    if (addedIds.has(p.id)) return
+    setItems((prev) => [
+      ...prev,
+      {
+        id: `new-${p.id}`,
+        productId: p.id,
+        pct: null,
+        reasonId: null,
+        reason: null,
+        note: null,
+        flawPhotoUrl: null,
+        isNew: true,
+        product: {
+          id: p.id,
+          name: p.name,
+          slug: '',
+          price: p.price,
+          images: p.imageUrl ? [{ url: p.imageUrl }] : [],
+          category: p.categoryName ? { name: p.categoryName } : null,
+        },
+      },
+    ])
   }
 
   function calcSalePrice(price: number, pct: number | null): number {
@@ -336,8 +385,66 @@ export function SaleEditor({
       {/* Products tab */}
       {tab === 'products' && (
         <div className="space-y-4">
+          {canEdit && (
+            <Card>
+              <CardHeader className="border-b border-border">
+                <CardTitle className="font-display text-lg">Add products</CardTitle>
+              </CardHeader>
+              <CardContent className="p-4 space-y-3">
+                <div className="relative">
+                  <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
+                  <Input
+                    value={pickerQuery}
+                    onChange={(e) => setPickerQuery(e.target.value)}
+                    placeholder="Search products by name…"
+                    className="pl-8"
+                  />
+                </div>
+                <div className="max-h-72 overflow-y-auto rounded-md border divide-y">
+                  {pickerResults.length === 0 ? (
+                    <p className="text-sm text-muted-foreground p-4 text-center">
+                      {pickerQuery.trim() === ''
+                        ? 'No more products to add.'
+                        : 'No products match your search.'}
+                    </p>
+                  ) : (
+                    pickerResults.map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => addProduct(p)}
+                        className="flex w-full items-center gap-3 p-2 text-left hover:bg-muted/50"
+                      >
+                        {p.imageUrl ? (
+                          <img src={p.imageUrl} alt="" className="h-10 w-10 shrink-0 rounded object-cover" />
+                        ) : (
+                          <div className="h-10 w-10 shrink-0 rounded bg-muted" />
+                        )}
+                        <div className="flex-1 min-w-0">
+                          <div className="text-sm font-medium truncate">{p.name}</div>
+                          <div className="text-xs text-muted-foreground truncate">
+                            {p.categoryName ?? 'Uncategorised'}
+                            {!p.published && ' · Draft'}
+                          </div>
+                        </div>
+                        <div className="text-sm tabular-nums text-muted-foreground">{formatNGN(p.price)}</div>
+                        <Plus className="size-4 shrink-0 text-muted-foreground" />
+                      </button>
+                    ))
+                  )}
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  Click a product to add it to the sale, then set its discount % and reason in the list below.
+                  {pickerQuery.trim() === '' && ` Showing first ${pickerResults.length} of ${catalogue.length - addedIds.size} available.`}
+                </p>
+              </CardContent>
+            </Card>
+          )}
+
           {items.length === 0 ? (
-            <p className="text-sm text-muted-foreground py-8 text-center">No products added yet.</p>
+            <p className="text-sm text-muted-foreground py-8 text-center">
+              No products added yet — search above and click a product to add it.
+            </p>
           ) : (
             <div className="rounded-md border">
               <table className="w-full text-sm">
@@ -355,13 +462,18 @@ export function SaleEditor({
                   {items.map((it, i) => {
                     const sp = calcSalePrice(it.product.price, it.pct)
                     return (
-                      <tr key={it.id} className="border-b last:border-0">
+                      <tr key={it.id || it.productId} className="border-b last:border-0">
                         <td className="p-3">
                           <div className="flex items-center gap-2">
                             {it.product.images[0] ? (
                               <img src={it.product.images[0].url} alt={it.product.name} className="h-10 w-10 rounded object-cover" />
                             ) : <div className="h-10 w-10 rounded bg-muted" />}
                             <span className="font-medium">{it.product.name}</span>
+                            {it.isNew && (
+                              <Badge variant="outline" className="bg-amber-50 text-amber-800 border-amber-200 text-[10px]">
+                                unsaved
+                              </Badge>
+                            )}
                           </div>
                         </td>
                         <td className="p-3 text-right tabular-nums">{formatNGN(it.product.price)}</td>
@@ -406,10 +518,15 @@ export function SaleEditor({
           )}
 
           {canEdit && items.length > 0 && (
-            <Button onClick={saveItems} disabled={pending} variant="outline">
-              {pending ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Save className="h-4 w-4 mr-2" />}
-              Save Products
-            </Button>
+            <div className="flex items-center gap-3">
+              <Button onClick={saveItems} disabled={pending} variant="outline">
+                {pending ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Save className="h-4 w-4 mr-2" />}
+                Save Products
+              </Button>
+              {items.some((it) => it.isNew) && (
+                <span className="text-xs text-amber-700">You have unsaved new products — press Save Products.</span>
+              )}
+            </div>
           )}
         </div>
       )}

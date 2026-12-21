@@ -96,6 +96,25 @@ export default async function SaleDetailPage({ params }: { params: Params }) {
   // Get deal reasons
   const dealReasons = await query<any>('SELECT * FROM "DealReason" WHERE active = true')
 
+  // Slim product catalogue for the "add products" picker.
+  // Keep columns minimal (id, name, price, first image, category) so the RSC
+  // payload stays small even with a large catalogue — never SELECT *.
+  const catalogue = await query<any>(`
+    SELECT p.id, p.name, p.price, p.published,
+           img.url AS "imageUrl",
+           c.name AS "categoryName"
+    FROM "Product" p
+    LEFT JOIN "Category" c ON c.id = p."categoryId"
+    LEFT JOIN LATERAL (
+      SELECT pi.url
+      FROM "ProductImage" pi
+      WHERE pi."productId" = p.id
+      ORDER BY pi.position ASC
+      LIMIT 1
+    ) img ON true
+    ORDER BY p.name ASC
+  `)
+
   // Get deal settings (singleton table)
   const dealSettingsRow = await queryOne<any>('SELECT * FROM "DealSettings" LIMIT 1')
   const dealSettings = dealSettingsRow ?? {
@@ -147,7 +166,15 @@ export default async function SaleDetailPage({ params }: { params: Params }) {
     >
       <SaleEditor
         sale={serialised}
-        dealReasons={dealReasons.map((r) => ({
+        catalogue={catalogue.map((p: any) => ({
+          id: p.id,
+          name: p.name,
+          price: num(p.price),
+          published: !!p.published,
+          imageUrl: p.imageUrl ?? null,
+          categoryName: p.categoryName ?? null,
+        }))}
+        dealReasons={dealReasons.map((r: any) => ({
           id: r.id,
           label: r.label,
           type: r.type,
