@@ -6,6 +6,7 @@ import { useCartStore } from '@/lib/stores/cart-store'
 import { Plus, Minus, ShoppingBag, ArrowRight, Loader2 } from 'lucide-react'
 import Link from 'next/link'
 import { formatNGN, calculateDeliveryFee } from '@/lib/format'
+import { useDeliverySettings } from '@/lib/hooks/use-delivery-settings'
 import Image from 'next/image'
 
 export function CartDrawer() {
@@ -18,7 +19,8 @@ export function CartDrawer() {
   const clear = useCartStore((s) => s.clear)
 
   const subtotal = lines.reduce((sum, l) => sum + (l.price ?? 0) * l.quantity, 0)
-  const deliveryFee = calculateDeliveryFee(subtotal)
+  const deliverySettings = useDeliverySettings()
+  const deliveryFee = calculateDeliveryFee(subtotal, deliverySettings.fee, deliverySettings.threshold)
   const total = subtotal + deliveryFee
   const itemCount = lines.reduce((n, l) => n + l.quantity, 0)
 

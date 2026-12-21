@@ -57,11 +57,9 @@ export async function HomeSaleSection() {
       p.id, p.name, p.slug, p.price, p."weightKg",
       c.name AS "categoryName",
       COALESCE((
-        SELECT json_agg(json_build_object('url', pi.url, 'altText', pi."altText"))
+        SELECT json_agg(json_build_object('url', pi.url, 'altText', pi."altText") ORDER BY pi.position ASC)
         FROM "ProductImage" pi
         WHERE pi."productId" = p.id
-        ORDER BY pi.position ASC
-        LIMIT 1
       ), '[]') AS images,
       COALESCE((
         SELECT json_agg(json_build_object('size', pv.size, 'stock', pv.stock, 'price', pv.price))

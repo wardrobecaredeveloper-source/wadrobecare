@@ -74,8 +74,8 @@ export async function GET() {
     const products = await query<any>(
       `SELECT p.id, p.name, p.slug, p.price, p."salePrice", p.sku, p."categoryId",
          c.name AS "categoryName",
-         COALESCE((SELECT json_agg(json_build_object('id', pi.id, 'url', pi.url, 'altText', pi."altText", 'position', pi.position))
-           FROM "ProductImage" pi WHERE pi."productId" = p.id ORDER BY pi.position ASC LIMIT 1), '[]') AS images,
+         COALESCE((SELECT json_agg(json_build_object('id', pi.id, 'url', pi.url, 'altText', pi."altText", 'position', pi.position) ORDER BY pi.position ASC)
+           FROM "ProductImage" pi WHERE pi."productId" = p.id), '[]') AS images,
          COALESCE((SELECT json_agg(json_build_object('id', pv.id, 'size', pv.size, 'sku', pv.sku, 'price', pv.price, 'stock', pv.stock, 'color', pv.color))
            FROM "ProductVariant" pv WHERE pv."productId" = p.id), '[]') AS variants
        FROM "Product" p LEFT JOIN "Category" c ON c.id = p."categoryId"

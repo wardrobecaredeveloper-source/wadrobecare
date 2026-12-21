@@ -46,9 +46,8 @@ export async function getCartLinesWithProducts(lines: CartLineInput[]) {
       p.published, p.featured, p."outOfStock", p.status,
       c.name AS "categoryName",
       COALESCE((
-        SELECT json_agg(json_build_object('id', pi.id, 'url', pi.url, 'altText', pi."altText", 'position', pi.position, 'productId', pi."productId"))
+        SELECT json_agg(json_build_object('id', pi.id, 'url', pi.url, 'altText', pi."altText", 'position', pi.position, 'productId', pi."productId") ORDER BY pi.position ASC)
         FROM "ProductImage" pi WHERE pi."productId" = p.id
-        ORDER BY pi.position ASC
       ), '[]') AS images,
       COALESCE((
         SELECT json_agg(json_build_object('id', pv.id, 'size', pv.size, 'sku', pv.sku, 'price', pv.price, 'stock', pv.stock, 'color', pv.color))
@@ -214,10 +213,8 @@ export async function createOrder(formData: FormData | Record<string, any>): Pro
       p.id, p.name, p.slug, p.price, p."salePrice", p.sku, p."categoryId",
       c.name AS "categoryName",
       COALESCE((
-        SELECT json_agg(json_build_object('id', pi.id, 'url', pi.url, 'altText', pi."altText", 'position', pi.position))
+        SELECT json_agg(json_build_object('id', pi.id, 'url', pi.url, 'altText', pi."altText", 'position', pi.position) ORDER BY pi.position ASC)
         FROM "ProductImage" pi WHERE pi."productId" = p.id
-        ORDER BY pi.position ASC
-        LIMIT 1
       ), '[]') AS images,
       COALESCE((
         SELECT json_agg(json_build_object('id', pv.id, 'size', pv.size, 'sku', pv.sku, 'price', pv.price, 'stock', pv.stock, 'color', pv.color))
@@ -496,6 +493,18 @@ export async function createOrder(formData: FormData | Record<string, any>): Pro
   // For WhatsApp orders, return the order number so the client can compose a
   // WhatsApp message. No payment initialization needed.
   if (data.paymentMethod === 'WHATSAPP') {
+    return {
+      ok: true,
+      orderNumber: order.orderNumber,
+      reference,
+      total,
+    }
+  }
+
+  // Bank transfer — order is already stored with paymentStatus PENDING; the
+  // admin confirms the transfer manually. Initializing a Paystack
+  // transaction here made no sense (and produced a dangling reference).
+  if (data.paymentMethod === 'BANK_TRANSFER') {
     return {
       ok: true,
       orderNumber: order.orderNumber,

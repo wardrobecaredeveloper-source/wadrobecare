@@ -7,6 +7,7 @@ import Link from 'next/link'
 import Image from 'next/image'
 import { useCartStore } from '@/lib/stores/cart-store'
 import { formatNGN, calculateDeliveryFee, NIGERIAN_STATES, whatsappLink } from '@/lib/format'
+import { useDeliverySettings } from '@/lib/hooks/use-delivery-settings'
 import { createOrder } from '@/actions/store'
 import { toast } from 'sonner'
 
@@ -34,7 +35,8 @@ export default function CheckoutPage() {
   // prices are re-verified server-side inside createOrder() before any order
   // is committed.
   const subtotal = lines.reduce((sum, l) => sum + (l.price ?? 0) * l.quantity, 0)
-  const deliveryFee = calculateDeliveryFee(subtotal)
+  const deliverySettings = useDeliverySettings()
+  const deliveryFee = calculateDeliveryFee(subtotal, deliverySettings.fee, deliverySettings.threshold)
   const total = subtotal + deliveryFee
   const itemCount = lines.reduce((n, l) => n + l.quantity, 0)
 
