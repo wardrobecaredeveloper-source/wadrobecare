@@ -156,6 +156,7 @@ export async function saveSaleDraftAction(input: {
   await logSaleEvent(input.saleId, `Draft saved by ${user.name || user.email}`, user.id)
   invalidateSaleCache()
   revalidatePath('/admin/sales')
+  revalidatePath(`/admin/sales/${input.saleId}`)
   return { ok: true, revision: input.revision + 1 }
 }
 
@@ -225,6 +226,7 @@ export async function saveSaleItemsAction(input: {
   await logSaleEvent(input.saleId, `Products updated: ${input.items.length} items`, user.id)
   invalidateSaleCache()
   revalidatePath('/admin/sales')
+  revalidatePath(`/admin/sales/${input.saleId}`)
   return { ok: true, count: input.items.length }
 }
 
@@ -255,6 +257,7 @@ export async function submitSaleAction(saleId: string): Promise<{ ok: true } | {
   )
   await logSaleEvent(saleId, `Submitted for approval by ${user.name || user.email}`, user.id)
   revalidatePath('/admin/sales')
+  revalidatePath(`/admin/sales/${saleId}`)
   return { ok: true }
 }
 
@@ -283,6 +286,7 @@ export async function approveSaleAction(saleId: string): Promise<{ ok: true } | 
   await logSaleEvent(saleId, `Approved by ${user.name || user.email} → ${newStatus}`, user.id)
   invalidateSaleCache()
   revalidatePath('/admin/sales')
+  revalidatePath(`/admin/sales/${saleId}`)
   revalidatePath('/')
   return { ok: true }
 }
@@ -302,6 +306,7 @@ export async function sendBackSaleAction(saleId: string, note: string): Promise<
   )
   await logSaleEvent(saleId, `Sent back by ${user.name || user.email}: ${note}`, user.id)
   revalidatePath('/admin/sales')
+  revalidatePath(`/admin/sales/${saleId}`)
   return { ok: true }
 }
 
@@ -322,6 +327,7 @@ export async function endSaleAction(saleId: string): Promise<{ ok: true } | { ok
   await logSaleEvent(saleId, `Ended manually by ${user.name || user.email}`, user.id)
   invalidateSaleCache()
   revalidatePath('/admin/sales')
+  revalidatePath(`/admin/sales/${saleId}`)
   revalidatePath('/')
   return { ok: true }
 }
@@ -351,6 +357,7 @@ export async function extendSaleAction(saleId: string, newEndsAt: string): Promi
   await logSaleEvent(saleId, `Extended to ${newEnd.toISOString()} by ${user.name || user.email}`, user.id)
   invalidateSaleCache()
   revalidatePath('/admin/sales')
+  revalidatePath(`/admin/sales/${saleId}`)
   return { ok: true }
 }
 
@@ -377,6 +384,7 @@ export async function removeSaleItemAction(saleId: string, productId: string): P
   await logSaleEvent(saleId, `Product removed by ${user.name || user.email}`, user.id)
   invalidateSaleCache()
   revalidatePath('/admin/sales')
+  revalidatePath(`/admin/sales/${saleId}`)
   revalidatePath('/')
   return { ok: true }
 }
@@ -401,6 +409,7 @@ export async function deleteSaleAction(saleId: string): Promise<{ ok: true } | {
   // FK onDelete: Cascade on SaleItem and SaleEvent cleans up child rows.
   await query(`DELETE FROM "Sale" WHERE id = $1`, [saleId])
   revalidatePath('/admin/sales')
+  revalidatePath(`/admin/sales/${saleId}`)
   return { ok: true }
 }
 
