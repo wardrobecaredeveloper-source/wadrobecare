@@ -111,10 +111,47 @@ export default async function AdminOrderConsolePage({
   const myNotifications = await query('SELECT id, type, title, body, link, read, "createdAt" FROM "Notification" WHERE "recipientId" = $1 ORDER BY "createdAt" DESC LIMIT 20', [admin]);
   const notifs = myNotifications.map((n) => ({ ...n, createdAt: (n.createdAt instanceof Date ? n.createdAt.toISOString() : n.createdAt) }))
 
-  // Pull the 200 most recent orders — same as /admin/orders. Real data only,
-  // no mocks. Items + statusHistory + payments + orderNotes all eager-loaded
-  // so the console can render any order without a round-trip.
-  const orders = await query('SELECT * FROM "Order"')
+  // Pull the 200 most recent orders. Items + statusHistory + payments +
+  // orderNotes are attached as json_agg subqueries (raw pg rows have no
+  // Prisma relations — reading o.items off a bare `SELECT * FROM "Order"`
+  // was the 500 on this page). Capped at 200 like /admin/orders: an
+  // unbounded full-table pull was also a DB-egress risk.
+  const orders = await query<any>(`
+    SELECT o.*,
+      COALESCE((
+        SELECT json_agg(json_build_object(
+          'id', oi.id, 'productName', oi."productName", 'productSlug', oi."productSlug",
+          'productImage', oi."productImage", 'size', oi.size, 'color', oi.color, 'sku', oi.sku,
+          'unitPrice', oi."unitPrice", 'quantity', oi.quantity, 'totalPrice', oi."totalPrice"
+        ) ORDER BY oi."createdAt" ASC)
+        FROM "OrderItem" oi WHERE oi."orderId" = o.id
+      ), '[]') AS items,
+      COALESCE((
+        SELECT json_agg(json_build_object(
+          'id', h.id, 'status', h.status, 'note', h.note, 'createdAt', h."createdAt"
+        ) ORDER BY h."createdAt" ASC)
+        FROM "OrderStatusHistory" h WHERE h."orderId" = o.id
+      ), '[]') AS "statusHistory",
+      COALESCE((
+        SELECT json_agg(json_build_object(
+          'id', p.id, 'provider', p.provider, 'reference', p.reference,
+          'amount', p.amount, 'status', p.status, 'verified', p.verified, 'paidAt', p."paidAt"
+        ) ORDER BY p."createdAt" ASC)
+        FROM "Payment" p WHERE p."orderId" = o.id
+      ), '[]') AS payments,
+      COALESCE((
+        SELECT json_agg(json_build_object(
+          'id', n.id, 'body', n.body, 'pinned', n.pinned,
+          'author', CASE WHEN u.id IS NOT NULL THEN json_build_object('name', u.name) ELSE NULL END,
+          'createdAt', n."createdAt"
+        ) ORDER BY n."createdAt" ASC)
+        FROM "OrderNote" n LEFT JOIN "User" u ON u.id = n."authorId"
+        WHERE n."orderId" = o.id
+      ), '[]') AS "orderNotes"
+    FROM "Order" o
+    ORDER BY o."createdAt" DESC
+    LIMIT 200
+  `)
 
   // Detect if any item has a known color name — used to decide whether to
   // render the swatch column at all (cheap perf win, also tells the print
@@ -176,13 +213,13 @@ export default async function AdminOrderConsolePage({
         amount: p.amount,
         status: p.status,
         verified: p.verified,
-        paidAt: p.paidAt?.toISOString() ?? null,
+        paidAt: p.paidAt instanceof Date ? p.paidAt.toISOString() : p.paidAt ?? null,
       })),
       orderNotes: o.orderNotes.map((n) => ({
         id: n.id,
         body: n.body,
         pinned: n.pinned,
-        authorName: n.author.name ?? 'Staff',
+        authorName: n.author?.name ?? 'Staff',
         createdAt: (n.createdAt instanceof Date ? n.createdAt.toISOString() : n.createdAt),
       })),
       hasKnownColor,
