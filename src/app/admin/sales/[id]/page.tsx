@@ -62,6 +62,7 @@ export default async function SaleDetailPage({ params }: { params: Params }) {
             SELECT pi.url AS "firstImageUrl"
             FROM "ProductImage" pi
             WHERE pi."productId" = p.id
+              AND pi.url NOT LIKE 'data:%'
             ORDER BY pi.position ASC
             LIMIT 1
           ) img ON true
@@ -111,6 +112,7 @@ export default async function SaleDetailPage({ params }: { params: Params }) {
       SELECT pi.url
       FROM "ProductImage" pi
       WHERE pi."productId" = p.id
+        AND pi.url NOT LIKE 'data:%'
       ORDER BY pi.position ASC
       LIMIT 1
     ) img ON true
