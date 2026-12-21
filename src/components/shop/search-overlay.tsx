@@ -6,7 +6,6 @@ import { Search, X, ArrowRight } from 'lucide-react'
 import Link from 'next/link'
 import Image from 'next/image'
 import { useEffect, useState, useRef } from 'react'
-import { getProducts } from '@/lib/queries'
 import { formatNGN } from '@/lib/format'
 
 const POPULAR_SEARCHES = ['Shirts', 'Polos', 'Jeans', 'Sneakers', 'Fragrance', 'Hoodies']
@@ -36,8 +35,17 @@ export function SearchOverlay() {
     const t = setTimeout(async () => {
       setLoading(true)
       try {
-        const r = await getProducts({ search: query.trim(), limit: 6 })
-        setResults(r)
+        // Server-side search via slim API route — importing getProducts()
+        // directly would bundle the Node-only `pg` driver into the browser.
+        const r = await fetch(`/api/search?q=${encodeURIComponent(query.trim())}`)
+        const data = await r.json()
+        setResults((data?.results ?? []).map((p: any) => ({
+          ...p,
+          category: p.categoryName ? { name: p.categoryName } : null,
+          images: p.image ? [{ url: p.image }] : [],
+        })))
+      } catch {
+        setResults([])
       } finally {
         setLoading(false)
       }
