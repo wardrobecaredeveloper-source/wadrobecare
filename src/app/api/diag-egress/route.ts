@@ -58,6 +58,9 @@ export async function GET() {
   // ── Untouched pages that also 500 (pre-existing?) ──
   out.brand = await tryQuery('brand', `SELECT * FROM "Brand"`)
   out.shipping_zone = await tryQuery('ship', `SELECT * FROM "ShippingZone"`)
+  out.shipping_method = await tryQuery('ship_method', `SELECT * FROM "ShippingMethod" LIMIT 5`)
+  out.order_item = await tryQuery('order_item', `SELECT * FROM "OrderItem" LIMIT 5`)
+  out.order_status_history = await tryQuery('order_status_history', `SELECT * FROM "OrderStatusHistory" LIMIT 5`)
   out.orders = await tryQuery('orders', `SELECT id, "orderNumber", status, total, "createdAt" FROM "Order" LIMIT 5`)
 
   return NextResponse.json(out)

@@ -20,7 +20,26 @@ export default async function AdminShippingPage() {
   const admin = await requireAdmin()
   const perms = await getMyPermissionCodes()
 
-  const zones = await query('SELECT * FROM "ShippingZone"')
+  // Zones with their methods and order counts in ONE query.
+  // (The old code read Prisma-style z._count.orders and z.methods off raw
+  // pg rows — those don't exist, which 500'd this page; json_agg subqueries
+  // are the raw-pg equivalent of the old Prisma include.)
+  const zones = await query<any>(`
+    SELECT z.id, z.name, z.states, z.countries, z.active,
+      (SELECT COUNT(*) FROM "Order" o WHERE o."shippingZoneId" = z.id) AS "ordersCount",
+      COALESCE((
+        SELECT json_agg(json_build_object(
+          'id', m.id, 'name', m.name, 'description', m.description, 'carrier', m.carrier,
+          'baseCost', m."baseCost", 'perKgCost', m."perKgCost", 'perItemCost', m."perItemCost",
+          'freeThreshold', m."freeThreshold", 'estimatedDaysMin', m."estimatedDaysMin",
+          'estimatedDaysMax', m."estimatedDaysMax", 'active', m.active
+        ) ORDER BY m."createdAt" ASC)
+        FROM "ShippingMethod" m WHERE m."zoneId" = z.id
+      ), '[]') AS methods
+    FROM "ShippingZone" z
+    ORDER BY z."createdAt" ASC
+    LIMIT 100
+  `)
 
   // Serialise dates as ISO for client component
   const serializable = zones.map((z) => ({
@@ -29,15 +48,15 @@ export default async function AdminShippingPage() {
     states: z.states,
     countries: z.countries,
     active: z.active,
-    ordersCount: z._count.orders,
-    methods: z.methods.map((m) => ({
+    ordersCount: Number(z.ordersCount),
+    methods: (Array.isArray(z.methods) ? z.methods : []).map((m: any) => ({
       id: m.id,
       name: m.name,
       description: m.description,
       carrier: m.carrier,
-      baseCost: m.baseCost,
-      perKgCost: m.perKgCost,
-      perItemCost: m.perItemCost,
+      baseCost: Number(m.baseCost),
+      perKgCost: Number(m.perKgCost),
+      perItemCost: Number(m.perItemCost),
       freeThreshold: m.freeThreshold,
       estimatedDaysMin: m.estimatedDaysMin,
       estimatedDaysMax: m.estimatedDaysMax,

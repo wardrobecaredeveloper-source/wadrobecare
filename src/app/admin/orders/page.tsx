@@ -54,12 +54,37 @@ export default async function AdminOrdersPage({
   const notifs = myNotifications.map((n) => ({ ...n, createdAt: (n.createdAt instanceof Date ? n.createdAt.toISOString() : n.createdAt) }))
   const activeStatus = (status ?? 'ALL').toUpperCase()
 
-  const orders = await query('SELECT * FROM "Order"')
+  // Orders with items + status history attached as json_agg subqueries
+  // (one trip instead of reading Prisma relations that raw pg rows never
+  // had — that's what 500'd this page). Capped at the 200 most recent —
+  // unbounded growth here was also a DB-egress risk.
+  const orders = await query<any>(`
+    SELECT o.*,
+      COALESCE((
+        SELECT json_agg(json_build_object(
+          'id', oi.id, 'productName', oi."productName", 'productSlug', oi."productSlug",
+          'productImage', oi."productImage", 'size', oi.size, 'color', oi.color, 'sku', oi.sku,
+          'unitPrice', oi."unitPrice", 'quantity', oi.quantity, 'totalPrice', oi."totalPrice",
+          'createdAt', oi."createdAt"
+        ) ORDER BY oi."createdAt" ASC)
+        FROM "OrderItem" oi WHERE oi."orderId" = o.id
+      ), '[]') AS items,
+      COALESCE((
+        SELECT json_agg(json_build_object(
+          'id', h.id, 'status', h.status, 'note', h.note, 'createdAt', h."createdAt"
+        ) ORDER BY h."createdAt" ASC)
+        FROM "OrderStatusHistory" h WHERE h."orderId" = o.id
+      ), '[]') AS "statusHistory"
+    FROM "Order" o
+    ORDER BY o."createdAt" DESC
+    LIMIT 200
+  `)
 
   const serializedOrders: OrderWithDetails[] = orders.map((o) => ({
     ...o,
     createdAt: (o.createdAt instanceof Date ? o.createdAt.toISOString() : o.createdAt),
-    statusHistory: o.statusHistory.map((h) => ({
+    items: Array.isArray(o.items) ? o.items : [],
+    statusHistory: (Array.isArray(o.statusHistory) ? o.statusHistory : []).map((h: any) => ({
       ...h,
       createdAt: (h.createdAt instanceof Date ? h.createdAt.toISOString() : h.createdAt),
     })),
@@ -69,14 +94,18 @@ export default async function AdminOrdersPage({
     ? serializedOrders.find((o) => o.orderNumber === focusOrder.toUpperCase()) ?? null
     : null
 
-  // Status counts for tab badges
-  const statusCounts = await query('SELECT * FROM "Order"')
-  const countMap = new Map(statusCounts.map((s) => [s.status, s._count]))
+  // Status counts for tab badges — one GROUP BY (the old code did a SECOND
+  // full-table scan and then read a nonexistent _count field off it).
+  const statusCountRows = await query<any>(
+    'SELECT status, COUNT(*) AS c FROM "Order" GROUP BY status',
+  )
+  const countMap = new Map(statusCountRows.map((r) => [r.status, Number(r.c)]))
+  const totalOrders = statusCountRows.reduce((s, r) => s + Number(r.c), 0)
 
   return (
     <AdminLayout
       title="Orders"
-      description={`${orders.length} order${orders.length === 1 ? '' : 's'}`}
+      description={`${totalOrders} order${totalOrders === 1 ? '' : 's'}${totalOrders > orders.length ? ` (showing latest 200)` : ''}`}
       permissions={perms}
       headerExtras={
         <div className="flex items-center gap-1">
@@ -99,7 +128,7 @@ export default async function AdminOrdersPage({
                 : `/admin/orders?status=${tab.value}`
             const count =
               tab.value === 'ALL'
-                ? orders.length
+                ? totalOrders
                 : countMap.get(tab.value as any) ?? 0
             return (
               <Button
@@ -160,7 +189,7 @@ export default async function AdminOrdersPage({
                         </div>
                       </TableCell>
                       <TableCell className="text-right tabular-nums">
-                        {o.items.length}
+                        {(Array.isArray(o.items) ? o.items : []).length}
                       </TableCell>
                       <TableCell className="text-right tabular-nums">
                         {formatNGN(o.total)}

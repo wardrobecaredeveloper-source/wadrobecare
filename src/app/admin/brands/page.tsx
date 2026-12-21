@@ -34,7 +34,16 @@ export default async function AdminBrandsPage({
   const perms = await getMyPermissionCodes()
   const { q } = await searchParams
 
-  const brands = await query('SELECT * FROM "Brand"')
+  const brands = await query<any>('SELECT * FROM "Brand" ORDER BY name ASC LIMIT 500')
+
+  // Product counts per brand — one GROUP BY instead of the Prisma-style
+  // _count include (raw pg rows have no _count; that was a pre-existing 500).
+  const productCounts = await query<any>(
+    'SELECT "brandId", COUNT(*) AS c FROM "Product" GROUP BY "brandId"',
+  )
+  const countByBrand = new Map<string, number>(
+    productCounts.map((r) => [r.brandId, Number(r.c)]),
+  )
 
   const activeCount = brands.filter((b) => b.active).length
 
@@ -131,7 +140,7 @@ export default async function AdminBrandsPage({
                         {b.country ?? <span className="text-muted-foreground">—</span>}
                       </TableCell>
                       <TableCell className="text-right tabular-nums">
-                        {b._count.products}
+                        {countByBrand.get(b.id) ?? 0}
                       </TableCell>
                       <TableCell>
                         {b.active ? (

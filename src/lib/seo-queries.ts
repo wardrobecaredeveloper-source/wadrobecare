@@ -106,14 +106,17 @@ async function fetchProducts(): Promise<ProductRow[]> {
   // Slim column list, same rationale as fetchCategories. description is
   // truncated (LEFT 200) because only the first 160 chars are ever used as
   // the seoDescription fallback — the full multi-KB text was pure egress.
+  // NOTE: ogImage is deliberately NOT selected — the production Product
+  // table doesn't have that column (schema drift); productToRecord treats a
+  // missing ogImage as '' anyway.
   const COLS = `id, name, slug, LEFT(description, 200) AS description,
-    "seoTitle", "seoDescription", "seoH1", ogImage, noindex, "inSitemap",
+    "seoTitle", "seoDescription", "seoH1", noindex, "inSitemap",
     published, status`
   try {
     return await query(`SELECT ${COLS} FROM "Product"`) as ProductRow[]
   } catch (e: any) {
     console.warn('[seo-queries] new Product columns missing, using fallback:', e?.message?.slice(0, 100))
-    const rows = await query('SELECT id, name, slug, LEFT(description, 200) AS description, published, status, "seoTitle", "seoDescription", ogImage FROM "Product"') as any[]
+    const rows = await query('SELECT id, name, slug, LEFT(description, 200) AS description, published, status, "seoTitle", "seoDescription" FROM "Product"') as any[]
     return rows.map((r) => ({
       ...r,
       seoH1: null,
