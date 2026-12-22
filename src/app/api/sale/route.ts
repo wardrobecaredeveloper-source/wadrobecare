@@ -65,8 +65,12 @@ export async function GET() {
   }
 
   // ── Fetch the first image (by position) for each product ──
+  // data: URI rows are rewritten to the image-serving route so base64
+  // blobs never bloat the JSON response.
   const imageRows = await query<any>(
-    `SELECT DISTINCT ON ("productId") "productId", url, "altText"
+    `SELECT DISTINCT ON ("productId") "productId",
+       CASE WHEN url LIKE 'data:%' THEN '/api/product-images/' || id ELSE url END AS url,
+       "altText"
      FROM "ProductImage"
      WHERE "productId" = ANY($1::text[])
      ORDER BY "productId", position ASC`,

@@ -30,8 +30,12 @@ export async function GET(
   }
 
   // ── Images (ordered by position) ──
+  // data: URI rows are rewritten to the image-serving route — the quick-view
+  // modal consumes this API, so base64 blobs must not bloat the JSON.
   const images = await query<any>(
-    `SELECT id, url, "altText", position, "productId"
+    `SELECT id,
+            CASE WHEN url LIKE 'data:%' THEN '/api/product-images/' || id ELSE url END AS url,
+            "altText", position, "productId"
      FROM "ProductImage"
      WHERE "productId" = $1
      ORDER BY position ASC`,

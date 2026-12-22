@@ -46,7 +46,7 @@ export async function getCartLinesWithProducts(lines: CartLineInput[]) {
       p.published, p.featured, p."outOfStock", p.status,
       c.name AS "categoryName",
       COALESCE((
-        SELECT json_agg(json_build_object('id', pi.id, 'url', pi.url, 'altText', pi."altText", 'position', pi.position, 'productId', pi."productId") ORDER BY pi.position ASC)
+        SELECT json_agg(json_build_object('id', pi.id, 'url', CASE WHEN pi.url LIKE 'data:%' THEN '/api/product-images/' || pi.id ELSE pi.url END, 'altText', pi."altText", 'position', pi.position, 'productId', pi."productId") ORDER BY pi.position ASC)
         FROM "ProductImage" pi WHERE pi."productId" = p.id
       ), '[]') AS images,
       COALESCE((
@@ -213,7 +213,7 @@ export async function createOrder(formData: FormData | Record<string, any>): Pro
       p.id, p.name, p.slug, p.price, p."salePrice", p.sku, p."categoryId",
       c.name AS "categoryName",
       COALESCE((
-        SELECT json_agg(json_build_object('id', pi.id, 'url', pi.url, 'altText', pi."altText", 'position', pi.position) ORDER BY pi.position ASC)
+        SELECT json_agg(json_build_object('id', pi.id, 'url', CASE WHEN pi.url LIKE 'data:%' THEN '/api/product-images/' || pi.id ELSE pi.url END, 'altText', pi."altText", 'position', pi.position) ORDER BY pi.position ASC)
         FROM "ProductImage" pi WHERE pi."productId" = p.id
       ), '[]') AS images,
       COALESCE((

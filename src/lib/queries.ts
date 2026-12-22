@@ -171,12 +171,17 @@ async function attachProductRelations(products: Record<string, any>[]): Promise<
   const categoryIds = [...new Set(products.map(p => p.categoryId).filter(Boolean))] as string[]
 
   // Fetch images (all products at once).
-  // data: URI rows are deliberately excluded: base64 blobs stored inline in
-  // the DB bloat every payload that touches them (the DB-egress lesson — see
-  // the 5 GB Neon cap). Admin forms still see them; the storefront skips them.
+  // data: URI rows are rewritten to /api/product-images/<id> IN SQL — the
+  // base64 blob never leaves the database inside page payloads (the
+  // DB-egress lesson — see the 5 GB Neon cap). The tiny route URL rides
+  // along instead, and the route itself serves the decoded binary with
+  // immutable cache headers. Admin forms still see the raw data: URI.
   const imageRows = await query(
-    `SELECT id, "productId", url, "altText", position FROM "ProductImage"
-     WHERE "productId" = ANY($1::text[]) AND url NOT LIKE 'data:%' ORDER BY position ASC`,
+    `SELECT id, "productId",
+            CASE WHEN url LIKE 'data:%' THEN '/api/product-images/' || id ELSE url END AS url,
+            "altText", position
+     FROM "ProductImage"
+     WHERE "productId" = ANY($1::text[]) ORDER BY position ASC`,
     [productIds],
   )
   const imagesByProduct: Record<string, any[]> = {}
@@ -361,7 +366,7 @@ export async function getHubData(rootSlug: string, groups: { label: string; subs
           [category.id],
         )
         const imageRows = prodRows.length > 0
-          ? await query(`SELECT "productId", url, "altText", position FROM "ProductImage" WHERE "productId" = ANY($1::text[]) AND url NOT LIKE 'data:%' ORDER BY position ASC`, [prodRows.map(p => p.id)])
+          ? await query(`SELECT "productId", id, CASE WHEN url LIKE 'data:%' THEN '/api/product-images/' || id ELSE url END AS url, "altText", position FROM "ProductImage" WHERE "productId" = ANY($1::text[]) ORDER BY position ASC`, [prodRows.map(p => p.id)])
           : []
         const imagesByProduct: Record<string, any> = {}
         for (const img of imageRows) { imagesByProduct[img.productId] = img }
