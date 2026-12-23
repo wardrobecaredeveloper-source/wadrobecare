@@ -19,3 +19,4 @@ extracted/
 .env.local
 .env.production
 .env.development
+upload/
