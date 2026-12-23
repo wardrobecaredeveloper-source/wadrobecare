@@ -860,7 +860,7 @@ export async function adminUpdateProduct(id: string, input: Record<string, any>)
       !!data.freeShipping, data.shippingClass??null, data.seoTitle??null, data.seoDescription??null, data.seoKeywords??null, id,
     ]
     if (data.status) params.push(data.status)
-    await query(`UPDATE "Product" SET name=$1, slug=$2, description=$3, features=$4, material=$5, fit=$6, care=$7, sku=$8, price=$9, "salePrice"=$10, "costPrice"=$11, "categoryId"=$12, "brandId"=$13, tags=$14, featured=$15, published=$16, "outOfStock"=$17, "weightKg"=$18, "lengthCm"=$19, "widthCm"=$20, "heightCm"=$21, "freeShipping"=$22, "shippingClass"=$23, "seoTitle"=$24, "seoDescription"=$25, "seoKeywords"=$26, "updatedAt"=NOW()${statusClause} WHERE id=$27${data.status ? '' : ''}`, params)
+    await query(`UPDATE "Product" SET name=$1, slug=$2, description=$3, features=$4, material=$5, fit=$6, care=$7, sku=$8, price=$9, "salePrice"=$10, "costPrice"=$11, "categoryId"=$12, "brandId"=$13, tags=$14, featured=$15, published=$16, "outOfStock"=$17, "weightKg"=COALESCE($18, "weightKg"), "lengthCm"=$19, "widthCm"=$20, "heightCm"=$21, "freeShipping"=$22, "shippingClass"=$23, "seoTitle"=$24, "seoDescription"=$25, "seoKeywords"=$26, "updatedAt"=NOW()${statusClause} WHERE id=$27${data.status ? '' : ''}`, params)
 
     await query(`DELETE FROM "ProductImage" WHERE "productId" = $1`, [id])
     const images: string[] = Array.isArray(data.images) ? data.images : []

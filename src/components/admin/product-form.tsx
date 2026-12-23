@@ -197,6 +197,7 @@ type ExistingProduct = {
   sku: string
   price: number
   salePrice?: number | null
+  weightKg?: number | null
   categoryId: string
   tags?: string | null
   featured: boolean
@@ -258,6 +259,11 @@ export function ProductForm({
   const [salePrice, setSalePrice] = useState(
     product?.salePrice ? String(product.salePrice) : '',
   )
+  // Delivery weight in kg — sale items need it before they can be
+  // published (the client's mockup blocks a sale item with no weight).
+  const [weightKg, setWeightKg] = useState(
+    product?.weightKg ? String(product.weightKg) : '',
+  )
   const [categoryId, setCategoryId] = useState(product?.categoryId ?? categories[0]?.id ?? '')
   // Cascading category: when the admin picks a parent category (e.g.
   // Clothing), the second dropdown shows only its subcategories (e.g.
@@ -310,15 +316,12 @@ export function ProductForm({
       // ever reaches the server, so the inline-storage cap is respected
       // automatically — no manual compression needed.
       const results = await Promise.all(
-        files.map(async (f) => {
+        files.map(async (f): Promise<{ ok: boolean; url?: string; error?: string }> => {
           try {
             const compressed = await compressImageForUpload(f)
             return await adminUploadProductImage(compressed)
           } catch (err: any) {
-            return { ok: false, error: err?.message ?? 'Could not process image' } as {
-              ok: boolean
-              error?: string
-            }
+            return { ok: false, error: err?.message ?? 'Could not process image' }
           }
         }),
       )
@@ -508,6 +511,7 @@ export function ProductForm({
       sku: finalSku,
       price: Number(price) || 0,
       salePrice: salePrice ? Number(salePrice) : undefined,
+      weightKg: weightKg ? Number(weightKg) : undefined,
       categoryId,
       tags: tags.trim() || undefined,
       featured,
@@ -896,6 +900,21 @@ export function ProductForm({
                     Sale price should be lower than base price.
                   </p>
                 )}
+              </div>
+              <div className="flex flex-col gap-2">
+                <Label htmlFor="weightKg">Delivery weight (kg)</Label>
+                <Input
+                  id="weightKg"
+                  type="number"
+                  step="0.1"
+                  min="0"
+                  value={weightKg}
+                  onChange={(e) => setWeightKg(e.target.value)}
+                  placeholder="e.g. 0.4"
+                />
+                <p className="text-xs text-muted-foreground">
+                  Needed for delivery fees — a product without a weight cannot be added to a sale.
+                </p>
               </div>
               <Separator />
               <div className="flex flex-col gap-2">
