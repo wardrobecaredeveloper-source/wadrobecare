@@ -147,6 +147,7 @@ export function SaleEditor({
   const isPending = sale.status === 'PENDING'
   const isLive = sale.status === 'LIVE'
   const isEnded = sale.status === 'ENDED'
+  const isScheduled = sale.status === 'SCHEDULED'
   const canEdit = isDraft || isPending
 
   function saveDraft() {
@@ -583,6 +584,15 @@ export function SaleEditor({
           <Button onClick={endCampaign} disabled={pending} variant="destructive">
             <X className="h-4 w-4 mr-2" />
             End Campaign
+          </Button>
+        )}
+        {/* A scheduled campaign hasn't started selling yet — the owner can
+            still cancel it before it goes live (endSaleAction accepts any
+            non-draft status). Ends it immediately → then deletable. */}
+        {isScheduled && canApprove && (
+          <Button onClick={endCampaign} disabled={pending} variant="destructive">
+            <X className="h-4 w-4 mr-2" />
+            Cancel Scheduled Campaign
           </Button>
         )}
         {(isDraft || isEnded) && (
