@@ -1,23 +1,37 @@
 /**
- * Shared navigation data for the desktop navbar and mobile menu.
+ * Shared navigation data — THE single source of truth for both the desktop
+ * navbar and the mobile menu (components/layout/navbar.tsx reads NAV_ITEMS,
+ * components/shop/mobile-menu.tsx reads the same NAV_ITEMS).
  *
- * Any nav item that carries a `mega` array automatically renders a
- * Services-style dropdown panel (desktop) — see components/layout/navbar.tsx.
- * The mobile menu renders one accordion per `mega` item.
+ * Slug values mirror the production Category tree exactly:
  *
- * Category slugs mirror the Prisma Category tree (parent categories include
- * their children when filtering, so `/shop?category=clothing` shows every
- * subcategory product).
+ *   TOP-LEVEL (7)   : new-arrivals, clothing, bottoms, footwear,
+ *                      accessories, essentials, fragrance-grooming
+ *   clothing (14)    : suits, blazers, jackets, tuxedo-dinner-jacket,
+ *                      waistcoat-vest, dress-shirts, formal-shirts,
+ *                      casual-shirts, polo-shirts, t-shirts, innerwear,
+ *                      long-sleeve-sweatshirts, sweaters-cardigan,
+ *                      hoodies-sweatshirts
+ *   bottoms (7)      : formal-trousers, chinos, casual-trousers, jeans,
+ *                      joggers, shorts, trousers
+ *   footwear (7)     : dress-shoes, casual-shoes, exotic-shoes, loafers,
+ *                      sneakers, slippers, slide
+ *   accessories (11) : belts, wallets-purses, ties, pocket-squares,
+ *                      suspenders, cufflinks, wrist-watches, caps-hats,
+ *                      sunglasses-frames, sunglasses, socks
+ *   essentials (6)   : boxers-shorts, boxers-brief, underwear-tshirts,
+ *                      singlets, pyjamas, grooming-kits
+ *   fragrance-grooming: mens-fragrance, womens-fragrance, unisex-fragrance,
+ *                      body-care, home-fragrance, mens-grooming
  *
- * Top-level retail items link to their dedicated category hub pages
- * (/<slug>) — editorial landings that organise each sub-menu into its own
- * section (see lib/category-hubs.ts) — while the mega-menu links deep into
- * /shop?category=<slug> for the full filtered grids.
+ * IMPORTANT: every `href` below must use a slug that exists in the
+ * production database (or a legacy slug redirected via HUB_SLUG_MAP in
+ * lib/category-hubs.ts). A slug that matches no category silently shows
+ * ALL products — exactly the "products not in their categories" bug.
  *
- * IMPORTANT: keep these mega arrays in sync with NAV_LINKS in
- * src/components/layout/navbar.tsx. The desktop navbar reads from NAV_LINKS
- * (hardcoded) while the mobile menu reads from this file. They must mirror
- * each other so mobile and desktop show the same subcategories.
+ * Bottoms & Essentials are top-level categories in the DB but are grouped
+ * inside the Clothing mega-menu (they belong to one wardrobe edit); their
+ * hub / filters are still reachable via /shop?category=bottoms etc.
  */
 
 export type MegaLink = { label: string; href: string; emphasized?: boolean }
@@ -28,20 +42,20 @@ export type NavItem = {
   href: string
   mega?: MegaGroup[]
   megaFooter?: MegaFooter
-  /** Panel edge alignment — use `right` for nav items near the right viewport edge. */
+  /** Panel edge alignment — `right` for items near the viewport's right edge. */
   panelAlign?: 'left' | 'right'
   /** Red sale styling (Sale entry rendered in red like the reference mock-up). */
   sale?: boolean
 }
 
-/** Clothing — 5 grouped columns mirroring the desktop navbar (Formal Wear / Shirts / Layers / Bottoms / Essentials). */
+/** Clothing — five grouped columns mirroring the DB's clothing children. */
 export const CLOTHING_MEGA: MegaGroup[] = [
   {
     label: 'Formal Wear',
     links: [
-      { label: 'Shop All Clothing', href: '/clothing', emphasized: true },
       { label: 'Suits', href: '/shop?category=suits' },
       { label: 'Blazers', href: '/shop?category=blazers' },
+      { label: 'Jackets', href: '/shop?category=jackets' },
       { label: 'Tuxedo / Dinner Jacket', href: '/shop?category=tuxedo-dinner-jacket' },
       { label: 'Waistcoat & Vest', href: '/shop?category=waistcoat-vest' },
     ],
@@ -58,7 +72,6 @@ export const CLOTHING_MEGA: MegaGroup[] = [
   {
     label: 'Layers',
     links: [
-      { label: 'Jackets', href: '/shop?category=jackets' },
       { label: 'Long Sleeve / Sweatshirts', href: '/shop?category=long-sleeve-sweatshirts' },
       { label: 'Sweaters / Cardigan', href: '/shop?category=sweaters-cardigan' },
       { label: 'Hoodies', href: '/shop?category=hoodies-sweatshirts' },
@@ -73,6 +86,7 @@ export const CLOTHING_MEGA: MegaGroup[] = [
       { label: 'Jeans Trousers', href: '/shop?category=jeans' },
       { label: 'Joggers', href: '/shop?category=joggers' },
       { label: 'Shorts', href: '/shop?category=shorts' },
+      { label: 'Trousers', href: '/shop?category=trousers' },
     ],
   },
   {
@@ -82,17 +96,17 @@ export const CLOTHING_MEGA: MegaGroup[] = [
       { label: 'Boxers Brief', href: '/shop?category=boxers-brief' },
       { label: 'Underwear T-Shirts', href: '/shop?category=underwear-tshirts' },
       { label: 'Singlets', href: '/shop?category=singlets' },
+      { label: 'Pyjamas', href: '/shop?category=pyjamas' },
       { label: 'Grooming Kits', href: '/shop?category=grooming-kits' },
     ],
   },
 ]
 
-/** Footwear section — one dropdown group mirroring the desktop navbar. */
+/** Footwear section — one dropdown group mirroring the DB's footwear children. */
 export const FOOTWEAR_MEGA: MegaGroup[] = [
   {
     label: 'Shop Footwear',
     links: [
-      { label: 'Shop All Footwear', href: '/footwear', emphasized: true },
       { label: 'Dress Shoes', href: '/shop?category=dress-shoes' },
       { label: 'Casual Shoes', href: '/shop?category=casual-shoes' },
       { label: 'Exotic Shoes', href: '/shop?category=exotic-shoes' },
@@ -104,12 +118,11 @@ export const FOOTWEAR_MEGA: MegaGroup[] = [
   },
 ]
 
-/** Accessories section — one dropdown group mirroring the desktop navbar. */
+/** Accessories section — one dropdown group mirroring the DB's accessories children. */
 export const ACCESSORIES_MEGA: MegaGroup[] = [
   {
     label: 'Shop Accessories',
     links: [
-      { label: 'Shop All Accessories', href: '/accessories', emphasized: true },
       { label: 'Belts', href: '/shop?category=belts' },
       { label: 'Wallets', href: '/shop?category=wallets-purses' },
       { label: 'Ties', href: '/shop?category=ties' },
@@ -124,27 +137,24 @@ export const ACCESSORIES_MEGA: MegaGroup[] = [
   },
 ]
 
-/** Fragrance & Grooming section — one dropdown group mirroring the desktop navbar. */
+/** Fragrance & Grooming section — one dropdown group mirroring the DB's fragrance children. */
 export const FRAGRANCE_MEGA: MegaGroup[] = [
   {
     label: 'Shop Fragrance & Grooming',
     links: [
-      {
-        label: 'Shop All Fragrance & Grooming',
-        href: '/fragrance-grooming',
-        emphasized: true,
-      },
       { label: 'Men', href: '/shop?category=mens-fragrance' },
       { label: 'Women', href: '/shop?category=womens-fragrance' },
       { label: 'Unisex', href: '/shop?category=unisex-fragrance' },
       { label: 'Body Care', href: '/shop?category=body-care' },
       { label: 'Home Fragrance', href: '/shop?category=home-fragrance' },
+      { label: "Men's Grooming", href: '/shop?category=mens-grooming' },
     ],
   },
 ]
 
-/** Desktop navbar — items with `mega` render a dropdown automatically.
- *  Mobile menu reads from the same mega arrays so subcategories stay in sync. */
+/** Desktop navbar + mobile menu — items with `mega` render a dropdown
+ * (grouped panel when the mega has multiple groups, flat 2-column grid
+ * when it has one). Mobile renders one accordion per `mega` item. */
 export const NAV_ITEMS: NavItem[] = [
   { label: 'New Arrivals', href: '/shop?sort=newest' },
   {
@@ -152,9 +162,9 @@ export const NAV_ITEMS: NavItem[] = [
     href: '/clothing',
     mega: CLOTHING_MEGA,
     megaFooter: {
-      text: 'Fresh pieces land every week.',
-      cta: 'View New Arrivals',
-      href: '/shop?sort=newest',
+      text: 'Chinos, jeans and trousers in the Bottoms edit.',
+      cta: 'Shop Bottoms',
+      href: '/shop?category=bottoms',
     },
   },
   { label: 'Footwear', href: '/footwear', mega: FOOTWEAR_MEGA },
@@ -170,12 +180,11 @@ export const NAV_ITEMS: NavItem[] = [
     mega: FRAGRANCE_MEGA,
     panelAlign: 'right',
   },
-  // Sale — plain red link in the mobile menu (mirrors the desktop navbar's
-  // red "Sale" entry). Links to /sale, the storefront page listing every
-  // product in a LIVE/SCHEDULED sale.
+  // Sale — plain red link (mirrors the desktop navbar's red "Sale" entry).
+  // Links to /sale, the storefront page listing every product in a
+  // LIVE/SCHEDULED sale.
   { label: 'Sale', href: '/sale', sale: true },
   // NOTE: "Digital Closet" intentionally has no top-level desktop nav item —
-  // the lg row physically cannot fit a 7th link without pushing the action
-  // icons off-screen (verified at 1280px). It is featured inside the Services
-  // dropdown panel instead, plus the mobile menu and footer.
+  // the xl row physically cannot fit a 7th link. It is featured inside the
+  // Services dropdown panel instead, plus the mobile menu and footer.
 ]

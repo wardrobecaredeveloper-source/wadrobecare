@@ -10,67 +10,19 @@ import { useWishlistStore } from '@/lib/stores/wishlist-store'
 import { cn } from '@/lib/utils'
 import { useSession } from 'next-auth/react'
 import { SERVICE_GROUPS } from '@/lib/services-data'
+import { NAV_ITEMS } from '@/lib/nav-data'
 
-type NavChild = { label: string; href: string }
-type NavLink = { label: string; href: string; children?: NavChild[]; sale?: boolean }
-
-// The top-level retail links now point to their dedicated category pages.
-// Dropdown children continue to point to the filtered shop grids.
-const NAV_LINKS: NavLink[] = [
-  { label: 'New Arrivals', href: '/shop?sort=newest' },
-  {
-    label: 'Clothing',
-    href: '/clothing',
-    children: [
-      { label: 'Blazers', href: '/shop?category=blazers' },
-      { label: 'Bottoms', href: '/bottoms' },
-      { label: 'Casual Shirts', href: '/shop?category=casual-shirts' },
-      { label: 'Formal / Office Shirts', href: '/shop?category=formal-shirts' },
-      { label: 'Hoodies & Sweatshirts', href: '/shop?category=hoodies-sweatshirts' },
-      { label: 'Innerwear', href: '/shop?category=innerwear' },
-      { label: 'Jackets', href: '/shop?category=jackets' },
-      { label: 'Polo Shirts', href: '/shop?category=polo-shirts' },
-      { label: 'Suits', href: '/shop?category=suits' },
-      { label: 'T-Shirts', href: '/shop?category=t-shirts' },
-    ],
-  },
-  {
-    label: 'Footwear',
-    href: '/footwear',
-    children: [
-      { label: 'Casual Shoes', href: '/shop?category=casual-shoes' },
-      { label: 'Dress Shoes', href: '/shop?category=dress-shoes' },
-      { label: 'Exotic Shoes', href: '/shop?category=exotic-shoes' },
-      { label: 'Loafers', href: '/shop?category=loafers' },
-    ],
-  },
-  {
-    label: 'Accessories',
-    href: '/accessories',
-    children: [
-      { label: 'Belts', href: '/shop?category=belts' },
-      { label: 'Caps & Hats', href: '/shop?category=caps-hats' },
-      { label: 'Pocket Squares', href: '/shop?category=pocket-squares' },
-      { label: 'Socks', href: '/shop?category=socks' },
-      { label: 'Sunglasses', href: '/shop?category=sunglasses' },
-      { label: 'Ties', href: '/shop?category=ties' },
-      { label: 'Wallets & Purses', href: '/shop?category=wallets-purses' },
-    ],
-  },
-  {
-    label: 'Fragrance & Grooming',
-    href: '/fragrance-grooming',
-    children: [
-      { label: "Men's Fragrance", href: '/shop?category=mens-fragrance' },
-      { label: "Men's Grooming", href: '/shop?category=mens-grooming' },
-      { label: "Women's Fragrance", href: '/shop?category=womens-fragrance' },
-    ],
-  },
-  // Sale entry — red text like the reference mock-up, links to the
-  // /sale page listing every product in a LIVE/SCHEDULED sale with
-  // strikethrough prices and discount badges. Discounts apply at checkout.
-  { label: 'Sale', href: '/sale', sale: true },
-]
+/**
+ * Responsive structure (measured, not guessed):
+ *  - ≥ 1280px (xl): full desktop row — Services pill + retail links + Sale.
+ *    The row is tuned to fit at exactly 1280 (tightened padding/tracking);
+ *    panels of right-edge items are right-aligned so they never clip.
+ *  - 1024–1279px (lg): the row physically cannot fit without pushing the
+ *    search/wishlist/cart icons off-screen, so the hamburger menu takes
+ *    over — same as tablets. This fixes the "icons unreachable at ~1024-1365"
+ *    overflow bug.
+ *  - ≤ 400px: smaller logo + tighter icon padding so nothing overflows 320px.
+ */
 
 export function Navbar() {
   const pathname = usePathname()
@@ -142,10 +94,10 @@ export function Navbar() {
             : 'border-b border-transparent',
         )}
       >
-        <div className="border-b border-foreground/10">
+        <div className="border-b border-foreground/10 overflow-hidden">
           <div className="container-editorial">
-            <div className="flex items-center justify-center h-9 text-[9px] md:text-[10px] uppercase tracking-[0.06em] md:tracking-[0.22em] text-foreground/70 whitespace-nowrap">
-              <span className="truncate">
+            <div className="flex items-center justify-center h-9 text-[9px] md:text-[10px] uppercase tracking-[0.06em] md:tracking-[0.22em] text-foreground/70 whitespace-nowrap overflow-hidden">
+              <span className="truncate max-w-full min-w-0">
                 <span className="sm:hidden">Book a consultation</span>
                 <span className="hidden sm:inline">Book a wardrobe consultation this week</span>
                 <span className="mx-2 md:mx-2.5 text-foreground/30" aria-hidden>·</span>
@@ -161,12 +113,12 @@ export function Navbar() {
 
         <div className="container-editorial">
           <div className={cn(
-            'flex items-center justify-between gap-6 transition-all duration-300',
+            'flex items-center justify-between gap-3 sm:gap-6 transition-all duration-300',
             scrolled ? 'h-14' : 'h-16 md:h-[72px]',
           )}>
             <button
               onClick={() => setMobileMenuOpen(true)}
-              className="lg:hidden p-2 -ml-2 text-foreground"
+              className="xl:hidden p-1.5 -ml-1.5 text-foreground"
               aria-label="Open menu"
             >
               <Menu className="h-5 w-5" strokeWidth={1.5} />
@@ -174,13 +126,13 @@ export function Navbar() {
 
             <Link
               href="/"
-              className="flex-shrink-0 font-display text-[1.35rem] md:text-2xl leading-none tracking-[0.01em]"
+              className="flex-shrink-0 font-display text-[1.15rem] sm:text-[1.35rem] md:text-[1.5rem] xl:text-2xl leading-none tracking-[0.01em]"
               style={{ fontWeight: 500 }}
             >
               Wardrobecare
             </Link>
 
-            <nav className="hidden lg:flex items-center gap-1 xl:gap-1.5">
+            <nav className="hidden xl:flex items-center gap-0.5 2xl:gap-1.5">
               <div
                 className="relative"
                 onMouseEnter={() => openMenu('services')}
@@ -193,7 +145,7 @@ export function Navbar() {
                   aria-expanded={openKey === 'services'}
                   aria-haspopup="true"
                   className={cn(
-                    'flex items-center gap-1.5 text-[11px] uppercase tracking-[0.16em] px-4 py-2 rounded-full transition-all duration-300',
+                    'flex items-center gap-1.5 text-[11px] uppercase tracking-[0.14em] px-3 2xl:px-4 py-2 rounded-full transition-all duration-300',
                     'bg-foreground text-background hover:bg-foreground/85',
                     onServicesPage && 'ring-1 ring-foreground/30',
                   )}
@@ -241,39 +193,83 @@ export function Navbar() {
                 )}
               </div>
 
-              {NAV_LINKS.map((link) => (
-                link.children ? (
-                  <div
-                    key={link.label}
-                    className="relative"
-                    onMouseEnter={() => openMenu(link.label)}
-                    onMouseLeave={scheduleClose}
-                    onFocus={() => openMenu(link.label)}
-                    onBlur={scheduleClose}
+              {NAV_ITEMS.map((item) => (
+                <div
+                  key={item.label}
+                  className="relative"
+                  onMouseEnter={() => item.mega && openMenu(item.label)}
+                  onMouseLeave={() => item.mega && scheduleClose()}
+                  onFocus={() => item.mega && openMenu(item.label)}
+                  onBlur={() => item.mega && scheduleClose()}
+                >
+                  <Link
+                    href={item.href}
+                    aria-expanded={item.mega ? openKey === item.label : undefined}
+                    aria-haspopup={item.mega ? 'true' : undefined}
+                    className={cn(
+                      'flex items-center gap-1.5 px-2.5 2xl:px-3.5 py-2 text-[11px] uppercase tracking-[0.14em] 2xl:tracking-[0.16em] transition-colors whitespace-nowrap',
+                      item.sale
+                        ? 'text-red-600 hover:text-red-700 font-medium'
+                        : 'text-foreground/70 hover:text-foreground',
+                      item.mega && openKey === item.label && 'text-foreground',
+                    )}
                   >
-                    <Link
-                      href={link.href}
-                      aria-expanded={openKey === link.label}
-                      aria-haspopup="true"
-                      className={cn(
-                        'flex items-center gap-1.5 px-3 xl:px-3.5 py-2 text-[11px] uppercase tracking-[0.16em] text-foreground/70 hover:text-foreground transition-colors whitespace-nowrap',
-                        openKey === link.label && 'text-foreground',
-                      )}
-                    >
-                      {link.label}
+                    {item.label}
+                    {item.mega && (
                       <ChevronDown
-                        className={cn('h-3 w-3 transition-transform duration-200', openKey === link.label && 'rotate-180')}
+                        className={cn('h-3 w-3 transition-transform duration-200', openKey === item.label && 'rotate-180')}
                         strokeWidth={2}
                       />
-                    </Link>
+                    )}
+                  </Link>
 
-                    {openKey === link.label && (
-                      <div className="absolute top-full left-0 pt-3 z-50">
+                  {item.mega && openKey === item.label && (
+                    <div
+                      className={cn(
+                        'absolute top-full pt-3 z-50',
+                        item.panelAlign === 'right' ? 'right-0' : 'left-0',
+                      )}
+                    >
+                      {item.mega.length > 1 ? (
+                        /* Multi-group mega — grouped columns with sub-headings. */
+                        <div className="w-[640px] bg-background border border-foreground/12 shadow-[0_24px_60px_-24px_rgba(18,17,16,0.25)]">
+                          <div className="p-6 pb-4">
+                            <div className="grid grid-cols-3 gap-x-7 gap-y-6">
+                              {item.mega.map((group) => (
+                                <div key={group.label}>
+                                  <p className="text-[10px] uppercase tracking-[0.18em] text-foreground/50 mb-3 pb-2 border-b border-foreground/10">{group.label}</p>
+                                  <ul className="space-y-2.5">
+                                    {group.links.filter((l) => !l.emphasized).map((child) => (
+                                      <li key={child.href}>
+                                        <Link
+                                          href={child.href}
+                                          onClick={closeNow}
+                                          className="group flex items-center justify-between gap-2 text-sm text-foreground/75 hover:text-foreground transition-colors"
+                                        >
+                                          <span className="group-hover:translate-x-0.5 transition-transform duration-300">{child.label}</span>
+                                          <span className="text-foreground/30 group-hover:text-foreground transition-colors" aria-hidden>→</span>
+                                        </Link>
+                                      </li>
+                                    ))}
+                                  </ul>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                          <div className="px-6 py-3.5 border-t border-foreground/10 flex items-center justify-between">
+                            <p className="text-xs text-foreground/60">{item.megaFooter?.text ?? `Everything in ${item.label.toLowerCase()}.`}</p>
+                            <Link href={item.megaFooter?.href ?? item.href} onClick={closeNow} className="text-[11px] uppercase tracking-[0.18em] text-foreground link-underline">
+                              {item.megaFooter?.cta ?? 'Shop All'} →
+                            </Link>
+                          </div>
+                        </div>
+                      ) : (
+                        /* Single-group mega — flat 2-column grid. */
                         <div className="w-[460px] bg-background border border-foreground/12 shadow-[0_24px_60px_-24px_rgba(18,17,16,0.25)]">
                           <div className="p-6">
-                            <p className="eyebrow text-foreground/50 mb-4 pb-2.5 border-b border-foreground/10">{link.label}</p>
+                            <p className="eyebrow text-foreground/50 mb-4 pb-2.5 border-b border-foreground/10">{item.label}</p>
                             <ul className="grid grid-cols-2 gap-x-6">
-                              {link.children.map((child) => (
+                              {item.mega[0].links.filter((l) => !l.emphasized).map((child) => (
                                 <li key={child.href}>
                                   <Link
                                     href={child.href}
@@ -288,56 +284,44 @@ export function Navbar() {
                             </ul>
                           </div>
                           <div className="px-6 py-3.5 border-t border-foreground/10 flex items-center justify-between">
-                            <p className="text-xs text-foreground/60">Everything in {link.label.toLowerCase()}.</p>
-                            <Link href={link.href} onClick={closeNow} className="text-[11px] uppercase tracking-[0.18em] text-foreground link-underline">
+                            <p className="text-xs text-foreground/60">Everything in {item.label.toLowerCase()}.</p>
+                            <Link href={item.href} onClick={closeNow} className="text-[11px] uppercase tracking-[0.18em] text-foreground link-underline">
                               Shop All →
                             </Link>
                           </div>
                         </div>
-                      </div>
-                    )}
-                  </div>
-                ) : (
-                  <Link
-                    key={link.label}
-                    href={link.href}
-                    className={cn(
-                      'px-3 xl:px-3.5 py-2 text-[11px] uppercase tracking-[0.16em] transition-colors whitespace-nowrap',
-                      link.sale
-                        ? 'text-red-600 hover:text-red-700 font-medium'
-                        : 'text-foreground/70 hover:text-foreground',
-                    )}
-                  >
-                    {link.label}
-                  </Link>
-                )
+                      )}
+                    </div>
+                  )}
+                </div>
               ))}
             </nav>
 
-            <div className="flex items-center gap-1 sm:gap-1.5">
-              <button onClick={() => setSearchOpen(true)} aria-label="Search" className="p-2 text-foreground/75 hover:text-foreground transition-colors">
+            <div className="flex items-center gap-0.5 sm:gap-1.5">
+              <button onClick={() => setSearchOpen(true)} aria-label="Search" className="p-1.5 sm:p-2 text-foreground/75 hover:text-foreground transition-colors">
                 <Search className="h-[18px] w-[18px]" strokeWidth={1.5} />
               </button>
-              <Link href={session ? '/account' : '/account/login'} aria-label="Account" className="hidden sm:block p-2 text-foreground/75 hover:text-foreground transition-colors">
+              <Link href={session ? '/account' : '/account/login'} aria-label="Account" className="hidden sm:block p-1.5 sm:p-2 text-foreground/75 hover:text-foreground transition-colors">
                 <User className="h-[18px] w-[18px]" strokeWidth={1.5} />
               </Link>
-              <button onClick={() => setWishlistOpen(true)} aria-label="Wishlist" className="relative p-2 text-foreground/75 hover:text-foreground transition-colors">
+              <button onClick={() => setWishlistOpen(true)} aria-label="Wishlist" className="relative p-1.5 sm:p-2 text-foreground/75 hover:text-foreground transition-colors">
                 <Heart className="h-[18px] w-[18px]" strokeWidth={1.5} />
                 {wishlistCount > 0 && (
-                  <span className="absolute top-0.5 right-0.5 bg-foreground text-background text-[9px] font-medium rounded-full h-3.5 w-3.5 flex items-center justify-center tabular-nums">{wishlistCount}</span>
+                  <span className="absolute top-0 right-0 bg-foreground text-background text-[9px] font-medium rounded-full h-3.5 w-3.5 flex items-center justify-center tabular-nums">{wishlistCount}</span>
                 )}
               </button>
-              <button onClick={() => setCartOpen(true)} aria-label="Cart" className="relative p-2 text-foreground/75 hover:text-foreground transition-colors">
+              <button onClick={() => setCartOpen(true)} aria-label="Cart" className="relative p-1.5 sm:p-2 text-foreground/75 hover:text-foreground transition-colors">
                 <ShoppingBag className="h-[18px] w-[18px]" strokeWidth={1.5} />
                 {cartCount > 0 && (
-                  <span className="absolute top-0.5 right-0.5 bg-foreground text-background text-[9px] font-medium rounded-full h-3.5 w-3.5 flex items-center justify-center tabular-nums">{cartCount}</span>
+                  <span className="absolute top-0 right-0 bg-foreground text-background text-[9px] font-medium rounded-full h-3.5 w-3.5 flex items-center justify-center tabular-nums">{cartCount}</span>
                 )}
               </button>
             </div>
           </div>
         </div>
       </header>
-      <div className="h-[100px] md:h-[108px]" aria-hidden />
+      {/* Spacer — announcement (36px + 1px border) + main row (64/72px) + 1px */}
+      <div className="h-[102px] md:h-[109px]" aria-hidden />
     </>
   )
 }

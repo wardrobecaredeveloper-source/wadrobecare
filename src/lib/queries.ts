@@ -434,8 +434,8 @@ export async function getProducts(params: {
   }
 
   if (category) {
-    // Resolve hub-friendly slugs (e.g. "clothing") to actual DB slugs
-    // (e.g. "mens-clothing-surulere-lagos") via the HUB_SLUG_MAP.
+    // Resolve legacy slugs (e.g. old "mens-clothing-surulere-lagos") to the
+    // current short DB slugs (e.g. "clothing") via the HUB_SLUG_MAP.
     const dbSlug = resolveCategorySlug(category)
     // Look up category by slug + children
     const cat = await queryOne(`SELECT id FROM "Category" WHERE slug = $1`, [dbSlug])
@@ -445,6 +445,11 @@ export async function getProducts(params: {
       conditions.push(`p."categoryId" = ANY($${paramIdx}::text[])`)
       paramsArr.push(catIds)
       paramIdx++
+    } else {
+      // Unknown category slug — return NO products rather than silently
+      // dropping the filter (which used to render every product under a
+      // "category" page). The shop shows its "No products found" state.
+      conditions.push(`FALSE`)
     }
   }
 

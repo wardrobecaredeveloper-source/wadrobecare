@@ -65,7 +65,7 @@ export function Footer() {
       <div className="container-editorial py-16 lg:py-20">
         {/* Top — brand + newsletter */}
         <div className="grid lg:grid-cols-12 gap-12 pb-14 border-b border-white/12">
-          <div className="lg:col-span-6">
+          <div className="lg:col-span-6 min-w-0">
             <Link
               href="/"
               className="font-display text-2xl md:text-[1.7rem] leading-none tracking-[0.01em]"
@@ -88,7 +88,7 @@ export function Footer() {
             </a>
           </div>
 
-          <div className="lg:col-span-6 flex flex-col justify-end">
+          <div className="lg:col-span-6 min-w-0 flex flex-col justify-end">
             <p className="eyebrow text-white/45 mb-4">The Wardrobecare List</p>
             <form onSubmit={onSubscribe} className="w-full">
               <div className="flex items-center border-b border-white/25 focus-within:border-white/70 transition-colors">
@@ -98,12 +98,12 @@ export function Footer() {
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="Email address"
-                  className="flex-1 bg-transparent py-3.5 text-sm outline-none placeholder:text-white/35"
+                  className="flex-1 w-0 min-w-0 bg-transparent py-3.5 text-sm outline-none placeholder:text-white/35"
                 />
                 <button
                   type="submit"
                   disabled={status === 'loading'}
-                  className="group flex items-center gap-2 text-[11px] uppercase tracking-[0.2em] py-3.5 pl-4 disabled:opacity-50 hover:text-white/70 transition-colors"
+                  className="group flex-shrink-0 flex items-center gap-2 text-[11px] uppercase tracking-[0.2em] py-3.5 pl-4 disabled:opacity-50 hover:text-white/70 transition-colors"
                 >
                   Subscribe
                   <ArrowRight className="h-3.5 w-3.5 group-hover:translate-x-1 transition-transform" />

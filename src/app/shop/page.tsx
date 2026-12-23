@@ -16,10 +16,13 @@ export async function generateMetadata({ searchParams }: { searchParams: SearchP
   const sp = await searchParams
   const category = typeof sp.category === 'string' ? sp.category : undefined
   if (category) {
-    const { resolveCategorySlug } = await import('@/lib/category-hubs')
     const categories = await getCategories()
     const dbSlug = resolveCategorySlug(category)
-    const activeCat = categories.find((c) => c.slug === dbSlug)
+    // Match top-level categories AND their children so /shop?category=blazers
+    // gets the real category name, not the generic "Shop All".
+    const activeCat =
+      categories.find((c) => c.slug === dbSlug) ??
+      categories.flatMap((c) => c.children).find((ch) => ch.slug === dbSlug)
     if (activeCat) {
       return {
         title: activeCat.name,
@@ -50,7 +53,13 @@ export default async function ShopPage({ searchParams }: { searchParams: SearchP
     getCategories(),
   ])
 
-  const activeCat = categories.find((c) => c.slug === resolveCategorySlug(category))
+  const dbSlug = category ? resolveCategorySlug(category) : undefined
+  // Resolve the active category for the page title — including child
+  // categories (blazers, t-shirts…), not just the top-level slugs.
+  const activeCat = dbSlug
+    ? (categories.find((c) => c.slug === dbSlug)
+        ?? categories.flatMap((c) => c.children).find((ch) => ch.slug === dbSlug))
+    : undefined
   const title = activeCat?.name
     ?? (tag ? tag.replace(/-/g, ' ').replace(/\b\w/g, c => c.toUpperCase())
     : (search ? `Results for "${search}"` : 'All Products'))
