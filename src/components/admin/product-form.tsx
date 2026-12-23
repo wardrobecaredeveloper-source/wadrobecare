@@ -45,6 +45,127 @@ import { adminUploadProductImage, adminRestoreProduct } from '@/actions/supabase
 import { slugify } from '@/lib/format'
 
 type CategoryChild = { id: string; name: string; slug: string }
+
+/**
+ * ---------- Client-side image compression before upload ----------
+ *
+ * WHY THIS EXISTS: production runs without external image storage
+ * (no Supabase/R2 configured), so `adminUploadProductImage` stores image
+ * bytes inline in the database and caps them at 200 KB to protect the
+ * Neon 5 GB/month egress budget. Real phone photos are 1–5 MB, so every
+ * normal photo used to fail with "too large to store inline" — products
+ * ended up with no images at all. Compressing here (resize + JPEG
+ * re-encode) in the admin's browser means virtually every real photo
+ * lands safely under the cap.
+ */
+
+/** Stay just under the server's 200 KB inline-storage cap. */
+const INLINE_MAX_BYTES = 190 * 1024
+
+/** Don't even attempt to decode absurdly large files in the browser. */
+const INPUT_HARD_LIMIT = 25 * 1024 * 1024
+
+const COMPRESSION_TIERS = [
+  { maxEdge: 1400, quality: 0.82 },
+  { maxEdge: 1000, quality: 0.75 },
+  { maxEdge: 800, quality: 0.68 },
+] as const
+
+function decodeViaImgElement(objectUrl: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image()
+    img.onload = () => resolve(img)
+    img.onerror = () => reject(new Error('Could not read the image file — it may be corrupted'))
+    img.src = objectUrl
+  })
+}
+
+/**
+ * Compress an image File in the browser before upload.
+ *
+ * - Files already under the cap pass through untouched (no quality loss).
+ * - Animated GIFs pass through untouched (canvas re-encode kills animation).
+ * - Everything else: scale to ≤1400px long edge, JPEG q0.82; if still over
+ *   the cap, retry at 1000px/0.75, then 800px/0.68. If no tier fits, the
+ *   smallest attempt is returned and the server's own cap message shows.
+ * - PNG transparency is flattened onto white (product-photo norm).
+ */
+async function compressImageForUpload(file: File): Promise<File> {
+  if (file.size <= INLINE_MAX_BYTES) return file
+  if (file.type === 'image/gif') return file
+  if (file.size > INPUT_HARD_LIMIT) {
+    throw new Error(
+      `Image is ${(file.size / (1024 * 1024)).toFixed(0)} MB — please pick a photo under 25 MB`,
+    )
+  }
+
+  const objectUrl = URL.createObjectURL(file)
+  try {
+    // Decode. createImageBitmap is fastest and applies EXIF orientation;
+    // fall back to an <img> element for older browsers.
+    let source: CanvasImageSource | null = null
+    let width = 0
+    let height = 0
+    if (typeof createImageBitmap === 'function') {
+      try {
+        const bmp = await createImageBitmap(file)
+        source = bmp
+        width = bmp.width
+        height = bmp.height
+      } catch {
+        source = null
+      }
+    }
+    if (!source) {
+      const img = await decodeViaImgElement(objectUrl)
+      source = img
+      width = img.naturalWidth
+      height = img.naturalHeight
+    }
+
+    if (!width || !height) throw new Error('Could not read the image dimensions')
+
+    const baseName = file.name.replace(/\.[^.]+$/, '') || 'image'
+    let smallest: Blob | null = null
+    for (const tier of COMPRESSION_TIERS) {
+      const scale = Math.min(1, tier.maxEdge / Math.max(width, height))
+      const cw = Math.max(1, Math.round(width * scale))
+      const ch = Math.max(1, Math.round(height * scale))
+      const canvas = document.createElement('canvas')
+      canvas.width = cw
+      canvas.height = ch
+      const ctx = canvas.getContext('2d')
+      if (!ctx) throw new Error('Could not process the image (canvas unavailable)')
+      ctx.imageSmoothingQuality = 'high'
+      ctx.fillStyle = '#ffffff'
+      ctx.fillRect(0, 0, cw, ch)
+      ctx.drawImage(source, 0, 0, cw, ch)
+      const blob = await new Promise<Blob | null>((resolve) =>
+        canvas.toBlob(resolve, 'image/jpeg', tier.quality),
+      )
+      if (!blob) continue
+      if (blob.size <= INLINE_MAX_BYTES) {
+        return new File([blob], `${baseName}.jpg`, {
+          type: 'image/jpeg',
+          lastModified: Date.now(),
+        })
+      }
+      if (!smallest || blob.size < smallest.size) smallest = blob
+    }
+    // No tier fit (extremely rare — huge noisy photos). Return the smallest
+    // attempt; the server still enforces its cap with a clear message.
+    if (smallest) {
+      return new File([smallest], `${baseName}.jpg`, {
+        type: 'image/jpeg',
+        lastModified: Date.now(),
+      })
+    }
+    throw new Error('Could not compress the image')
+  } finally {
+    URL.revokeObjectURL(objectUrl)
+  }
+}
+
 type Category = {
   id: string
   name: string
@@ -184,7 +305,23 @@ export function ProductForm({
     if (files.length === 0) return
     setUploading(true)
     try {
-      const results = await Promise.all(files.map((f) => adminUploadProductImage(f)))
+      // Compress each image in the browser first, then upload. A typical
+      // 1–5 MB phone photo is resized/re-encoded to ~100–190 KB before it
+      // ever reaches the server, so the inline-storage cap is respected
+      // automatically — no manual compression needed.
+      const results = await Promise.all(
+        files.map(async (f) => {
+          try {
+            const compressed = await compressImageForUpload(f)
+            return await adminUploadProductImage(compressed)
+          } catch (err: any) {
+            return { ok: false, error: err?.message ?? 'Could not process image' } as {
+              ok: boolean
+              error?: string
+            }
+          }
+        }),
+      )
       const newUrls: string[] = []
       for (const r of results) {
         if (r.ok && r.url) {
@@ -636,7 +773,7 @@ export function ProductForm({
           <Card>
             <CardHeader className="border-b border-border">
               <CardTitle className="font-display text-lg">Images</CardTitle>
-              <CardDescription>Upload files via Supabase Storage, or paste external URLs — first image is the cover</CardDescription>
+              <CardDescription>Photos are compressed automatically in your browser — upload straight from your phone. First image is the cover.</CardDescription>
             </CardHeader>
             <CardContent className="p-6 flex flex-col gap-4">
               {/* Preview thumbnails */}
@@ -692,7 +829,7 @@ export function ProductForm({
                   <>
                     <UploadCloud className="size-6 mb-2 text-muted-foreground" strokeWidth={1.5} />
                     <span className="text-xs text-foreground">Click to upload or drag and drop</span>
-                    <span className="text-[10px] text-muted-foreground mt-1">JPG, PNG, WebP, GIF — 5MB max</span>
+                    <span className="text-[10px] text-muted-foreground mt-1">JPG, PNG, WebP, GIF — auto-compressed for fast page loads</span>
                   </>
                 )}
                 <input
