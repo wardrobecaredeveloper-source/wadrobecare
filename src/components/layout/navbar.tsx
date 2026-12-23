@@ -12,7 +12,7 @@ import { useSession } from 'next-auth/react'
 import { SERVICE_GROUPS } from '@/lib/services-data'
 
 type NavChild = { label: string; href: string }
-type NavLink = { label: string; href: string; children?: NavChild[] }
+type NavLink = { label: string; href: string; children?: NavChild[]; sale?: boolean }
 
 // The top-level retail links now point to their dedicated category pages.
 // Dropdown children continue to point to the filtered shop grids.
@@ -66,6 +66,10 @@ const NAV_LINKS: NavLink[] = [
       { label: "Women's Fragrance", href: '/shop?category=womens-fragrance' },
     ],
   },
+  // Sale entry — red text like the reference mock-up, links to the
+  // /sale page listing every product in a LIVE/SCHEDULED sale with
+  // strikethrough prices and discount badges. Discounts apply at checkout.
+  { label: 'Sale', href: '/sale', sale: true },
 ]
 
 export function Navbar() {
@@ -297,7 +301,12 @@ export function Navbar() {
                   <Link
                     key={link.label}
                     href={link.href}
-                    className="px-3 xl:px-3.5 py-2 text-[11px] uppercase tracking-[0.16em] text-foreground/70 hover:text-foreground transition-colors whitespace-nowrap"
+                    className={cn(
+                      'px-3 xl:px-3.5 py-2 text-[11px] uppercase tracking-[0.16em] transition-colors whitespace-nowrap',
+                      link.sale
+                        ? 'text-red-600 hover:text-red-700 font-medium'
+                        : 'text-foreground/70 hover:text-foreground',
+                    )}
                   >
                     {link.label}
                   </Link>

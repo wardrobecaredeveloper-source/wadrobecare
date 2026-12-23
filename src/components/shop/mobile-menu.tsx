@@ -123,7 +123,12 @@ export function MobileMenu() {
             </Accordion>
           ) : (
             <Link key={item.label} href={item.href} onClick={() => setOpen(false)} className="flex items-center justify-between py-5 border-b border-border/60 group">
-              <div><p className="font-display text-xl tracking-wide">{item.label}</p><p className="text-xs text-muted-foreground mt-0.5">The latest additions</p></div>
+              <div>
+                <p className={`font-display text-xl tracking-wide ${item.sale ? 'text-red-600' : ''}`}>{item.label}</p>
+                <p className="text-xs text-muted-foreground mt-0.5">
+                  {item.sale ? 'Discounted pieces — while they last' : 'The latest additions'}
+                </p>
+              </div>
               <ChevronRight className="h-4 w-4 text-muted-foreground group-hover:translate-x-1 group-hover:text-foreground transition-all" strokeWidth={1.5} />
             </Link>
           ))}

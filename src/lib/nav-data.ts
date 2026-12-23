@@ -30,6 +30,8 @@ export type NavItem = {
   megaFooter?: MegaFooter
   /** Panel edge alignment — use `right` for nav items near the right viewport edge. */
   panelAlign?: 'left' | 'right'
+  /** Red sale styling (Sale entry rendered in red like the reference mock-up). */
+  sale?: boolean
 }
 
 /** Clothing — 5 grouped columns mirroring the desktop navbar (Formal Wear / Shirts / Layers / Bottoms / Essentials). */
@@ -168,6 +170,10 @@ export const NAV_ITEMS: NavItem[] = [
     mega: FRAGRANCE_MEGA,
     panelAlign: 'right',
   },
+  // Sale — plain red link in the mobile menu (mirrors the desktop navbar's
+  // red "Sale" entry). Links to /sale, the storefront page listing every
+  // product in a LIVE/SCHEDULED sale.
+  { label: 'Sale', href: '/sale', sale: true },
   // NOTE: "Digital Closet" intentionally has no top-level desktop nav item —
   // the lg row physically cannot fit a 7th link without pushing the action
   // icons off-screen (verified at 1280px). It is featured inside the Services
