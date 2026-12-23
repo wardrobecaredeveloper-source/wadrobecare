@@ -532,22 +532,34 @@ async function attachCampaignPrices(products: any[]) {
     `))
     if (!salesRows || salesRows.length === 0) return
 
-    // Build a productId → { pct, saleName } map. First match wins. Prefer
-    // LIVE over SCHEDULED; among same status prefer the one ending soonest
-    // (so the customer always sees the most-urgent discount).
-    const liveSales = salesRows.filter((s) => s.status === 'LIVE')
+    // Clock rule (client's mockup): a sale's prices apply ONLY between its
+    // own start and end. A SCHEDULED sale that hasn't started yet, or a
+    // LIVE sale whose end has passed / that was ended early, must NOT
+    // discount anything. No background job flips statuses — the clock
+    // decides on every render.
+    const now = Date.now()
+    const inForce = (s: any): boolean => {
+      if (s.status !== 'LIVE' && s.status !== 'SCHEDULED') return false
+      if (s.endedAt && new Date(s.endedAt).getTime() <= now) return false
+      if (!s.startsAt || new Date(s.startsAt).getTime() > now) return false
+      if (s.kind === 'CAMPAIGN') {
+        if (!s.endsAt || new Date(s.endsAt).getTime() <= now) return false
+      }
+      return true
+    }
+    // Timed sales ending soonest first, then clearance — the customer sees
+    // the most urgent discount when two sales overlap the clock (rare:
+    // conflicts are blocked at publish, but keep a deterministic order).
+    const orderedSales = salesRows
+      .filter(inForce)
       .sort((a, b) => {
+        const aTimed = a.kind === 'CAMPAIGN' ? 0 : 1
+        const bTimed = b.kind === 'CAMPAIGN' ? 0 : 1
+        if (aTimed !== bTimed) return aTimed - bTimed
         const aE = a.endsAt ? new Date(a.endsAt).getTime() : Number.MAX_SAFE_INTEGER
         const bE = b.endsAt ? new Date(b.endsAt).getTime() : Number.MAX_SAFE_INTEGER
         return aE - bE
       })
-    const scheduledSales = salesRows.filter((s) => s.status === 'SCHEDULED')
-      .sort((a, b) => {
-        const aE = a.endsAt ? new Date(a.endsAt).getTime() : Number.MAX_SAFE_INTEGER
-        const bE = b.endsAt ? new Date(b.endsAt).getTime() : Number.MAX_SAFE_INTEGER
-        return aE - bE
-      })
-    const orderedSales = [...liveSales, ...scheduledSales]
 
     const productIdToPct = new Map<string, { pct: number; saleName: string }>()
     for (const s of orderedSales) {
@@ -561,15 +573,9 @@ async function attachCampaignPrices(products: any[]) {
       }
     }
 
-    const now = Date.now()
     for (const p of products) {
       const match = productIdToPct.get(p.id)
       if (!match || match.pct <= 0) continue
-      // For SCHEDULED sales, only apply if the start time has passed.
-      // We don't have the sale's startsAt here cheaply, so we trust that
-      // the SaleEditor sets status to LIVE when the sale is actually
-      // active. LIVE sales always apply; SCHEDULED only apply if their
-      // startsAt has passed (handled below).
       const original = Number(p.price) || 0
       if (original <= 0) continue
       const salePrice = Math.round((original * (1 - match.pct / 100)) / 50) * 50

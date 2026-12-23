@@ -9,7 +9,7 @@ import { SaleEditor } from './sale-editor'
 export const dynamic = 'force-dynamic'
 
 export const metadata = {
-  title: 'Edit Campaign',
+  title: 'Edit Sale/Deal',
   robots: { index: false, follow: false },
 }
 
@@ -21,13 +21,23 @@ function toISO(v: any): string | null {
   return typeof v === 'string' ? v : String(v)
 }
 
+function parsePins(s: any): string[] {
+  try {
+    const parsed = s ? JSON.parse(s) : []
+    return Array.isArray(parsed) ? parsed.map(String) : []
+  } catch {
+    return []
+  }
+}
+
 export default async function SaleDetailPage({ params }: { params: Params }) {
-  await requireAdmin()
+  const user = await requireAdmin()
   const perms = await getMyPermissionCodes()
   const { id } = await params
 
-  // Fetch sale with items (each item has its product + first image + category name)
-  // and events (each event has its actor).
+  // Fetch the sale with items (each item's product carries stock, delivery
+  // weight and price range so the Review panel can run the client's full
+  // check suite in the browser — the server re-runs it on every action).
   const sale = await queryOne<any>(
     `
     SELECT
@@ -36,28 +46,33 @@ export default async function SaleDetailPage({ params }: { params: Params }) {
         (
           SELECT json_agg(
             json_build_object(
-              'id', si.id,
               'productId', si."productId",
               'pct', si.pct,
               'reasonId', si."reasonId",
               'reason', si.reason,
               'note', si.note,
               'flawPhotoUrl', si."flawPhotoUrl",
-              'normalPrice', si."normalPrice",
-              'salePrice', si."salePrice",
               'product', json_build_object(
                 'id', p.id,
                 'name', p.name,
-                'slug', p.slug,
                 'price', p.price,
-                'firstImageUrl', img."firstImageUrl",
-                'category', CASE WHEN c.id IS NOT NULL THEN json_build_object('name', c.name) ELSE NULL END
+                'priceLow', COALESCE(vrng."priceLow", p.price),
+                'priceHigh', COALESCE(vrng."priceHigh", p.price),
+                'stock', COALESCE(vrng."stock", 0),
+                'weightG', CASE WHEN p."weightKg" IS NULL THEN NULL ELSE ROUND(p."weightKg" * 1000)::int END,
+                'imageUrl', img."firstImageUrl",
+                'categoryName', c.name
               )
             )
           )
           FROM "SaleItem" si
           LEFT JOIN "Product" p ON p.id = si."productId"
           LEFT JOIN "Category" c ON c.id = p."categoryId"
+          LEFT JOIN LATERAL (
+            SELECT MIN(pv.price) AS "priceLow", MAX(pv.price) AS "priceHigh",
+                   COALESCE(SUM(pv.stock), 0) AS "stock"
+            FROM "ProductVariant" pv WHERE pv."productId" = p.id
+          ) vrng ON true
           LEFT JOIN LATERAL (
             SELECT pi.url AS "firstImageUrl"
             FROM "ProductImage" pi
@@ -97,17 +112,24 @@ export default async function SaleDetailPage({ params }: { params: Params }) {
 
   // Get deal reasons (auto-seed the defaults the first time they are missing)
   await seedDealReasons()
-  const dealReasons = await query<any>('SELECT * FROM "DealReason" WHERE active = true')
+  const dealReasons = await query<any>('SELECT id, label, type, "returnRule" FROM "DealReason" WHERE active = true')
 
-  // Slim product catalogue for the "add products" picker.
-  // Keep columns minimal (id, name, price, first image, category) so the RSC
-  // payload stays small even with a large catalogue — never SELECT *.
+  // Slim catalogue for the "add products" picker, with the fields the
+  // review checks need (stock, delivery weight). Never SELECT *.
   const catalogue = await query<any>(`
-    SELECT p.id, p.name, p.price, p.published,
+    SELECT p.id, p.name, p."weightKg", p.price, p.published,
            img.url AS "imageUrl",
-           c.name AS "categoryName"
+           c.name AS "categoryName",
+           COALESCE(vrng."priceLow", p.price) AS "priceLow",
+           COALESCE(vrng."priceHigh", p.price) AS "priceHigh",
+           COALESCE(vrng."stock", 0) AS "stock"
     FROM "Product" p
     LEFT JOIN "Category" c ON c.id = p."categoryId"
+    LEFT JOIN LATERAL (
+      SELECT MIN(pv.price) AS "priceLow", MAX(pv.price) AS "priceHigh",
+             COALESCE(SUM(pv.stock), 0) AS "stock"
+      FROM "ProductVariant" pv WHERE pv."productId" = p.id
+    ) vrng ON true
     LEFT JOIN LATERAL (
       SELECT pi.url
       FROM "ProductImage" pi
@@ -119,40 +141,82 @@ export default async function SaleDetailPage({ params }: { params: Params }) {
     ORDER BY p.name ASC
   `)
 
-  // Get deal settings (singleton table)
+  // Other sales (lightweight: times + product ids) for conflict warnings
+  const otherSales = await query<any>(`
+    SELECT s.id, s.name, s.kind, s.status, s."startsAt", s."endsAt", s."endedAt",
+           COALESCE((
+             SELECT json_agg(si."productId")
+             FROM "SaleItem" si WHERE si."saleId" = s.id
+           ), '[]') AS "productIds"
+    FROM "Sale" s
+    WHERE s.id <> $1 AND s.status NOT IN ('ENDED')
+    ORDER BY s."createdAt" DESC
+  `, [id]).catch(() => [] as any[])
+
+  // Deal settings (singleton table; defaults match the schema)
   const dealSettingsRow = await queryOne<any>('SELECT * FROM "DealSettings" LIMIT 1')
-  const dealSettings = dealSettingsRow ?? {
-    roundTo: 50,
-    minPercent: 5,
-    maxPercent: 70,
-    ownerOnlyAbove: 50,
-    homeMinItems: 3,
-    homeMaxCards: 4,
-    countdownHours: 72,
-    urgentHours: 24,
+  const dealSettings = {
+    roundTo: num(dealSettingsRow?.roundTo ?? 50),
+    minPercent: num(dealSettingsRow?.minPercent ?? 5),
+    maxPercent: num(dealSettingsRow?.maxPercent ?? 70),
+    ownerOnlyAbove: num(dealSettingsRow?.ownerOnlyAbove ?? 50),
+    homeMinItems: num(dealSettingsRow?.homeMinItems ?? 3),
+    homeMaxCards: num(dealSettingsRow?.homeMaxCards ?? 4),
+    countdownHours: num(dealSettingsRow?.countdownHours ?? 72),
+    urgentHours: num(dealSettingsRow?.urgentHours ?? 24),
   }
 
   const items = Array.isArray(sale.items) ? sale.items : []
   const events = Array.isArray(sale.events) ? sale.events : []
 
-  // Serialise dates for client (SaleEditor expects ISO strings)
+  // Role mapping (the client's mockup): ADMIN = owner; manager-class staff =
+  // merchandiser; everyone else view-only.
+  const myRole: 'OWNER' | 'MERCHANDISER' | 'FRONTDESK' =
+    user.role === 'ADMIN'
+      ? 'OWNER'
+      : ['MANAGER', 'SALES', 'CONTENT_MANAGER', 'INVENTORY_MANAGER'].includes(user.role)
+        ? 'MERCHANDISER'
+        : 'FRONTDESK'
+
+  // Serialise for the client editor
   const serialised: any = {
-    ...sale,
+    id: sale.id,
+    name: sale.name ?? '',
+    kind: sale.kind === 'CLEARANCE' ? 'CLEARANCE' : 'CAMPAIGN',
+    status: sale.status,
     startsAt: toISO(sale.startsAt) ?? '',
     endsAt: toISO(sale.endsAt),
     endedAt: toISO(sale.endedAt),
-    createdAt: toISO(sale.createdAt) ?? '',
-    updatedAt: toISO(sale.updatedAt) ?? '',
     defaultPct: num(sale.defaultPct),
+    home: !!sale.home,
+    countdown: !!sale.countdown,
+    allowFlawOnHome: !!sale.allowFlawOnHome,
+    bundleSavingOnSale: !!sale.bundleSavingOnSale,
+    blockPromoCodes: !!sale.blockPromoCodes,
+    headline: sale.headline ?? '',
+    subheadline: sale.subheadline ?? '',
+    announcement: sale.announcement ?? '',
+    sentBackNote: sale.sentBackNote ?? null,
     revision: num(sale.revision),
+    pins: parsePins(sale.pins),
     items: items.map((it: any) => ({
-      ...it,
+      id: it.productId,
+      productId: it.productId,
+      pct: it.pct != null ? num(it.pct) : null,
+      reasonId: it.reasonId ?? null,
+      reason: it.reason ?? null,
+      note: it.note ?? '',
+      flawPhotoUrl: it.flawPhotoUrl ?? null,
       product: it.product
         ? {
             ...it.product,
-            images: it.product.firstImageUrl
-              ? [{ url: it.product.firstImageUrl }]
-              : [],
+            price: num(it.product.price),
+            priceLow: num(it.product.priceLow),
+            priceHigh: num(it.product.priceHigh),
+            stock: num(it.product.stock),
+            weightG: it.product.weightG != null ? num(it.product.weightG) : null,
+            imageUrl: it.product.imageUrl ?? null,
+            categoryName: it.product.categoryName ?? null,
           }
         : null,
     })),
@@ -165,7 +229,7 @@ export default async function SaleDetailPage({ params }: { params: Params }) {
   return (
     <AdminLayout
       title={sale.name}
-      description={`${sale.status ?? ''} · ${items.length} products · ${sale.kind ?? ''}`}
+      description={`${serialised.status ?? ''} · ${items.length} products · ${serialised.kind === 'CLEARANCE' ? 'Clearance' : 'Timed sale'}`}
       permissions={perms}
     >
       <SaleEditor
@@ -174,6 +238,10 @@ export default async function SaleDetailPage({ params }: { params: Params }) {
           id: p.id,
           name: p.name,
           price: num(p.price),
+          priceLow: num(p.priceLow),
+          priceHigh: num(p.priceHigh),
+          stock: num(p.stock),
+          weightG: p.weightKg != null ? Math.round(num(p.weightKg) * 1000) : null,
           published: !!p.published,
           imageUrl: p.imageUrl ?? null,
           categoryName: p.categoryName ?? null,
@@ -185,7 +253,17 @@ export default async function SaleDetailPage({ params }: { params: Params }) {
           returnRule: r.returnRule,
         }))}
         dealSettings={dealSettings}
-        canApprove={perms.length === 0 || perms.includes('settings.manage')}
+        others={(otherSales ?? []).map((o: any) => ({
+          id: o.id,
+          name: o.name,
+          kind: o.kind === 'CLEARANCE' ? 'CLEARANCE' : 'CAMPAIGN',
+          status: o.status,
+          startsAt: toISO(o.startsAt),
+          endsAt: toISO(o.endsAt),
+          endedAt: toISO(o.endedAt),
+          productIds: Array.isArray(o.productIds) ? o.productIds : [],
+        }))}
+        myRole={myRole}
       />
     </AdminLayout>
   )

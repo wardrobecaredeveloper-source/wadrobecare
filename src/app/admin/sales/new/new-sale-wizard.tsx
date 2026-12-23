@@ -30,9 +30,9 @@ export function NewSaleWizard() {
 
   function submit(e: React.FormEvent) {
     e.preventDefault()
-    if (!name.trim()) { toast.error('Campaign name is required.'); return }
+    if (!name.trim()) { toast.error('Give the sale a name.'); return }
     if (!startsAt) { toast.error('Start date is required.'); return }
-    if (kind === 'CAMPAIGN' && !endsAt) { toast.error('End date is required for timed campaigns.'); return }
+    if (kind === 'CAMPAIGN' && !endsAt) { toast.error('End date is required for timed sales.'); return }
 
     startTransition(async () => {
       const result = await createSaleAction({
@@ -45,7 +45,7 @@ export function NewSaleWizard() {
         announcement,
       })
       if (result.ok) {
-        toast.success('Campaign draft created.')
+        toast.success('Sale draft created.')
         router.push(`/admin/sales/${result.id}`)
       } else {
         toast.error(result.error)
@@ -57,13 +57,13 @@ export function NewSaleWizard() {
     <div className="mx-auto max-w-2xl p-6">
       <Card>
         <CardHeader>
-          <CardTitle>New Campaign</CardTitle>
+          <CardTitle>New Sale/Deal</CardTitle>
         </CardHeader>
         <CardContent>
           <form onSubmit={submit} className="space-y-4">
             <div>
-              <Label htmlFor="name">Campaign name (internal)</Label>
-              <Input id="name" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Black Friday 2026" className="mt-1" />
+              <Label htmlFor="name">Sale name (internal)</Label>
+              <Input id="name" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Detty December 2026" className="mt-1" />
             </div>
 
             <div>
@@ -118,7 +118,7 @@ export function NewSaleWizard() {
               <Button type="button" variant="outline" onClick={() => router.push('/admin/sales')}>Cancel</Button>
               <Button type="submit" disabled={pending}>
                 {pending ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : null}
-                Create Campaign
+                Create Sale
               </Button>
             </div>
           </form>

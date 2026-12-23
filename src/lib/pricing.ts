@@ -40,6 +40,8 @@ export type PriceResult = {
   discountPct: number
   /** Campaign ID if the price comes from a campaign. */
   saleId?: string
+  /** True when the campaign blocks promo codes on its items. */
+  blockPromoCodes?: boolean
   /** Sale item ID if the price comes from a campaign. */
   saleItemId?: string
   /** Deal reason label if assigned. */
@@ -59,7 +61,12 @@ export type PriceResult = {
 type CachedSale = {
   saleId: string
   saleName: string
+  kind: 'CAMPAIGN' | 'CLEARANCE'
+  startsAt: Date | null
   endsAt: Date | null
+  endedAt: Date | null
+  status: string
+  blockPromoCodes: boolean
   headline: string | null
   subheadline: string | null
   home: boolean
@@ -80,6 +87,22 @@ type CachedSale = {
 
 let saleCache: { sales: CachedSale[]; at: number } | null = null
 const CACHE_TTL_MS = 60 * 1000
+
+/** Is this cached sale's price in force right now?
+ * Mockup rule: "Prices come from the clock" — a sale's prices apply only
+ * between its own start and end. A SCHEDULED sale that has not started
+ * must NOT discount anything yet, and a LIVE sale whose end has passed
+ * (or that was ended early) must stop discounting immediately — no
+ * background job has to flip anything. */
+export function cachedSaleInForce(s: CachedSale, now: Date = new Date()): boolean {
+  if (s.status !== 'SCHEDULED' && s.status !== 'LIVE') return false
+  if (s.endedAt && s.endedAt.getTime() <= now.getTime()) return false
+  if (!s.startsAt || s.startsAt.getTime() > now.getTime()) return false
+  if (s.kind === 'CAMPAIGN') {
+    if (!s.endsAt || s.endsAt.getTime() <= now.getTime()) return false
+  }
+  return true
+}
 
 async function getActiveSales(): Promise<CachedSale[]> {
   if (saleCache && Date.now() - saleCache.at < CACHE_TTL_MS) {
@@ -112,7 +135,12 @@ async function getActiveSales(): Promise<CachedSale[]> {
     const cached: CachedSale[] = rows.map((sale) => ({
       saleId: sale.id,
       saleName: sale.name,
-      endsAt: sale.endsAt,
+      kind: sale.kind === 'CLEARANCE' ? 'CLEARANCE' : 'CAMPAIGN',
+      startsAt: sale.startsAt ? new Date(sale.startsAt) : null,
+      endsAt: sale.endsAt ? new Date(sale.endsAt) : null,
+      endedAt: sale.endedAt ? new Date(sale.endedAt) : null,
+      status: sale.status,
+      blockPromoCodes: !!sale.blockPromoCodes,
       headline: sale.headline,
       subheadline: sale.subheadline,
       home: sale.home,
@@ -180,9 +208,14 @@ export async function currentPrice(
   const basePrice = sizePrice ?? manualSalePrice ?? normalPrice
   const referencePrice = sizePrice ?? normalPrice // for calculating discount %
 
-  // 1. Check active campaigns
+  // 1. Check active campaigns — ONLY those whose prices are in force at
+  // this very moment (clock rule from the client's mockup: a SCHEDULED
+  // sale that hasn't started, or a LIVE sale whose end has passed,
+  // must not discount anything).
+  const now = new Date()
   const sales = await getActiveSales()
   for (const sale of sales) {
+    if (!cachedSaleInForce(sale, now)) continue
     const item = sale.items.get(productId)
     if (item) {
       const pct = item.pct
@@ -194,6 +227,7 @@ export async function currentPrice(
         isManualSale: false,
         discountPct: pct,
         saleId: sale.saleId,
+        blockPromoCodes: sale.blockPromoCodes,
         saleItemId: item.saleItemId,
         dealReason: item.reasonLabel ?? undefined,
         dealReasonType: item.reasonType as any,
@@ -235,11 +269,13 @@ export async function batchCurrentPrices(
   products: Array<{ id: string; price: number; salePrice?: number | null }>,
 ): Promise<Map<string, PriceResult>> {
   const sales = await getActiveSales()
+  const now = new Date()
+  const inForceSales = sales.filter((s) => cachedSaleInForce(s, now))
   const results = new Map<string, PriceResult>()
 
   for (const p of products) {
     let found = false
-    for (const sale of sales) {
+    for (const sale of inForceSales) {
       const item = sale.items.get(p.id)
       if (item) {
         const pct = item.pct
@@ -251,6 +287,7 @@ export async function batchCurrentPrices(
           isManualSale: false,
           discountPct: pct,
           saleId: sale.saleId,
+          blockPromoCodes: sale.blockPromoCodes,
           saleItemId: item.saleItemId,
           dealReason: item.reasonLabel ?? undefined,
         })
@@ -293,21 +330,21 @@ export async function batchCurrentPrices(
  */
 export async function getHomepageSale(): Promise<CachedSale | null> {
   const sales = await getActiveSales()
-  const liveSales = sales.filter((s) => {
-    const now = new Date()
-    return s.home
-  })
+  const now = new Date()
+  // Clock rule: only sales whose prices are in force right now can drive
+  // the homepage band; a timed sale beats clearance (soonest end first).
+  const liveSales = sales.filter((s) => s.home && cachedSaleInForce(s, now))
   if (liveSales.length === 0) return null
 
-  // Sort by endsAt ascending (soonest ending first)
-  // Clearance (no endAt) goes last
-  liveSales.sort((a, b) => {
-    if (!a.endsAt) return 1
-    if (!b.endsAt) return -1
-    return a.endsAt.getTime() - b.endsAt.getTime()
-  })
-
-  return liveSales[0] ?? null
+  // Timed (CAMPAIGN) sales first, sorted by endsAt ascending; clearance last
+  const timed = liveSales
+    .filter((s) => s.kind === 'CAMPAIGN')
+    .sort((a, b) => {
+      const aE = a.endsAt ? a.endsAt.getTime() : Number.MAX_SAFE_INTEGER
+      const bE = b.endsAt ? b.endsAt.getTime() : Number.MAX_SAFE_INTEGER
+      return aE - bE
+    })
+  return timed[0] ?? liveSales.find((s) => s.kind === 'CLEARANCE') ?? null
 }
 
 /**

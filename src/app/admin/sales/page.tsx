@@ -12,7 +12,7 @@ import { effectiveStatus } from '@/lib/pricing'
 export const dynamic = 'force-dynamic'
 
 export const metadata = {
-  title: 'Sales & Campaigns',
+  title: 'Sales/Deals',
   robots: { index: false, follow: false },
 }
 
@@ -122,12 +122,12 @@ export default async function AdminSalesPage({ searchParams }: { searchParams: S
 
   return (
     <AdminLayout
-      title="Sales & Campaigns"
-      description={`${sales.length} campaigns · ${liveCount} live · ${pendingCount} pending approval`}
+      title="Sales/Deals"
+      description={`${sales.length} sales · ${liveCount} live · ${pendingCount} pending approval`}
       permissions={perms}
       actions={
         <Link href="/admin/sales/new">
-          <Button size="sm">+ New Campaign</Button>
+          <Button size="sm">+ New Sale/Deal</Button>
         </Link>
       }
     >
@@ -155,9 +155,9 @@ export default async function AdminSalesPage({ searchParams }: { searchParams: S
           {filtered.length === 0 ? (
             <Card>
               <CardContent className="p-12 text-center">
-                <p className="text-sm text-muted-foreground">No campaigns found.</p>
+                <p className="text-sm text-muted-foreground">No sales or deals yet.</p>
                 <Link href="/admin/sales/new" className="mt-4 inline-block">
-                  <Button size="sm">Create your first campaign</Button>
+                  <Button size="sm">Create your first sale</Button>
                 </Link>
               </CardContent>
             </Card>

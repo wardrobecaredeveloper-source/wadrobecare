@@ -261,12 +261,15 @@ export async function createOrder(formData: FormData | Record<string, any>): Pro
     }
 
     // ── SERVER-SIDE PRICING: campaign price > manual salePrice > normal price ──
+    // The client's mockup: "Never read a sale price from the browser" — every
+    // line is re-priced here against the clock before the order is written.
     const campaignPrice = priceMap.get(p.id)
     let unitPrice: number
     let normalPrice: number = p.price
     let salePct: number | null = null
     let saleId: string | null = null
     let reasonSnapshot: string | null = null
+    let blocksPromo = false
 
     if (campaignPrice?.isCampaignPrice) {
       // Campaign price takes priority — this is the authoritative price from the server
@@ -274,6 +277,10 @@ export async function createOrder(formData: FormData | Record<string, any>): Pro
       salePct = campaignPrice.discountPct
       saleId = campaignPrice.saleId ?? null
       reasonSnapshot = campaignPrice.dealReason ?? null
+      blocksPromo = !!campaignPrice.blockPromoCodes
+      // Normal price snapshot: the undiscounted price for this exact line —
+      // variant price when a size was chosen, else the product's base price.
+      normalPrice = variant?.price ?? p.price
     } else {
       unitPrice = variant?.price ?? p.salePrice ?? p.price
       if (p.salePrice && p.salePrice < p.price) {
@@ -306,6 +313,7 @@ export async function createOrder(formData: FormData | Record<string, any>): Pro
       _salePct: salePct,
       _saleId: saleId,
       _reasonSnapshot: reasonSnapshot,
+      _blocksPromo: blocksPromo,
     })
   }
 
@@ -313,9 +321,17 @@ export async function createOrder(formData: FormData | Record<string, any>): Pro
     return { ok: false, error: 'No valid items in your bag.' }
   }
 
-  // Apply coupon if provided
+  // Apply coupon if provided — unless a sale line blocks promo codes (the
+  // client's mockup rule: blockPromoCodes keeps sale items out of promo
+  // code discounts, protecting the deal margin).
   let discount = 0
   if (data.couponCode) {
+    if (orderItemsData.some((it: any) => it._saleId && it._blocksPromo)) {
+      return {
+        ok: false,
+        error: 'Promo codes cannot be used on sale items in your bag. Remove the sale items or the code.',
+      }
+    }
     const coupon = await queryOne<any>(
       `SELECT * FROM "Coupon" WHERE code = $1`,
       [data.couponCode.toUpperCase()],
@@ -376,24 +392,33 @@ export async function createOrder(formData: FormData | Record<string, any>): Pro
     ],
   )
 
-  // Insert OrderItem rows (one INSERT per item)
+  // Insert OrderItem rows (one INSERT per item) — each line carries the
+  // sale snapshot (saleId + normal price + percent + reason) so history is
+  // frozen: when the campaign ends later, the order still shows what the
+  // customer actually paid and why.
   for (const item of orderItemsData) {
     const itemId = crypto.randomUUID()
     await query(
       `INSERT INTO "OrderItem" (
         id, "orderId", "productId", "variantId",
         "productName", "productSlug", "productImage", size, color, sku,
-        "unitPrice", quantity, "totalPrice", "createdAt"
+        "unitPrice", quantity, "totalPrice",
+        "saleId", "normalPrice", "salePct", "dealReason", "createdAt"
       ) VALUES (
         $1, $2, $3, $4,
         $5, $6, $7, $8, $9, $10,
-        $11, $12, $13, NOW()
+        $11, $12, $13,
+        $14, $15, $16, $17, NOW()
       )`,
       [
         itemId, orderId, item.productId, item.variantId ?? null,
         item.productName, item.productSlug, item.productImage ?? null,
         item.size ?? null, item.color ?? null, item.sku ?? null,
         item.unitPrice, item.quantity, item.totalPrice,
+        item._saleId ?? null,
+        item._normalPrice ?? null,
+        item._salePct ?? null,
+        item._reasonSnapshot ?? null,
       ],
     )
   }

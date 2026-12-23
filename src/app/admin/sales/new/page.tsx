@@ -6,7 +6,7 @@ import { NewSaleWizard } from './new-sale-wizard'
 export const dynamic = 'force-dynamic'
 
 export const metadata = {
-  title: 'New Campaign',
+  title: 'New Sale/Deal',
   robots: { index: false, follow: false },
 }
 
@@ -16,8 +16,8 @@ export default async function NewSalePage() {
 
   return (
     <AdminLayout
-      title="New Campaign"
-      description="Create a new sale or clearance campaign"
+      title="New Sale/Deal"
+      description="Create a timed sale or a clearance (no end date)"
       permissions={perms}
     >
       <NewSaleWizard />
