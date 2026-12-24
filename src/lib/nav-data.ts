@@ -180,11 +180,15 @@ export const NAV_ITEMS: NavItem[] = [
     mega: FRAGRANCE_MEGA,
     panelAlign: 'right',
   },
-  // Sale — plain red link (mirrors the desktop navbar's red "Sale" entry).
-  // Links to /sale, the storefront page listing every product in a
-  // LIVE/SCHEDULED sale.
-  { label: 'Sale', href: '/sale', sale: true },
+  // Sales/Deals — plain red link (the client's requested label; mirrors the
+  // admin console's "Sales/Deals" menu). Links to /sale, the storefront page
+  // listing every product in a LIVE/SCHEDULED sale.
+  { label: 'Sales/Deals', href: '/sale', sale: true },
   // NOTE: "Digital Closet" intentionally has no top-level desktop nav item —
   // the xl row physically cannot fit a 7th link. It is featured inside the
   // Services dropdown panel instead, plus the mobile menu and footer.
+  //
+  // WIDTH BUDGET (xl = 1280px): the longer "Sales/Deals" label (~63px wider
+  // than "Sale") is offset in navbar.tsx by tighter link padding (px-2 at xl,
+  // px-2.5 at 2xl — was px-2.5/px-3.5) so the row still fits at 1280 and 1536.
 ]

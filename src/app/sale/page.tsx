@@ -147,7 +147,7 @@ export default async function SalePage() {
       <Navbar />
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
         <header className="mb-8">
-          <p className="text-xs uppercase tracking-[0.18em] text-muted-foreground mb-2">Sale & Clearance</p>
+          <p className="text-xs uppercase tracking-[0.18em] text-muted-foreground mb-2">Sales &amp; Deals</p>
           <h1 className="font-display text-4xl md:text-5xl tracking-tight">On Sale Now</h1>
           <p className="mt-3 text-muted-foreground max-w-2xl">
             Every item currently in an active campaign. Discounts apply automatically at checkout.

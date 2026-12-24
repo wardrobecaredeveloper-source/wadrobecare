@@ -207,7 +207,10 @@ export function Navbar() {
                     aria-expanded={item.mega ? openKey === item.label : undefined}
                     aria-haspopup={item.mega ? 'true' : undefined}
                     className={cn(
-                      'flex items-center gap-1.5 px-2.5 2xl:px-3.5 py-2 text-[11px] uppercase tracking-[0.14em] 2xl:tracking-[0.16em] transition-colors whitespace-nowrap',
+                      // px-2 at plain xl (1280–1535) absorbs the wider
+                      // "Sales/Deals" label; px-2.5 returns at 2xl where the
+                      // row has measured slack (was px-2.5 / 2xl:px-3.5).
+                      'flex items-center gap-1.5 px-2 2xl:px-2.5 py-2 text-[11px] uppercase tracking-[0.14em] 2xl:tracking-[0.16em] transition-colors whitespace-nowrap',
                       item.sale
                         ? 'text-red-600 hover:text-red-700 font-medium'
                         : 'text-foreground/70 hover:text-foreground',
