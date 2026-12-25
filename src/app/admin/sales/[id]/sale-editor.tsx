@@ -228,22 +228,24 @@ export function SaleEditor({
     }
     return [...names].sort((a, b) => a.localeCompare(b))
   }, [catalogue])
-  const pickerResults = useMemo(() => {
+  /** Full match set behind the current filters — the Add-all action uses this
+   * (the visible list below is capped to 40 rows, the bulk add is not). */
+  const pickerMatches = useMemo(() => {
     const needle = pickerQuery.trim().toLowerCase()
     return catalogue
       .filter((p) => !addedIds.has(p.id))
       .filter((p) => pickerCategory === 'all' || p.categoryName === pickerCategory)
       .filter((p) => needle === '' || p.name.toLowerCase().includes(needle))
-      .slice(0, 40)
   }, [catalogue, pickerQuery, pickerCategory, addedIds])
+  const pickerResults = useMemo(() => pickerMatches.slice(0, 40), [pickerMatches])
 
   /** Bulk add every product currently matching the picker filters — e.g.
    * category "Jeans" + empty search = all jeans in two clicks. */
   function addAllPickerResults() {
-    if (pickerResults.length === 0) return
+    if (pickerMatches.length === 0) return
     const target = canEdit ? 'draft' : 'staged'
     let added = 0
-    for (const p of pickerResults) {
+    for (const p of pickerMatches) {
       if (!addedIds.has(p.id)) {
         addFromCatalogue(p, target)
         added++
@@ -674,11 +676,11 @@ export function SaleEditor({
                     variant="outline"
                     size="sm"
                     onClick={addAllPickerResults}
-                    disabled={pickerResults.length === 0}
+                    disabled={pickerMatches.length === 0}
                     className="shrink-0 self-start sm:self-auto"
                   >
                     <ListPlus className="size-4" />
-                    Add all {pickerResults.length} matching
+                    Add all {pickerMatches.length} matching{pickerMatches.length > pickerResults.length ? ` (showing ${pickerResults.length})` : ''}
                   </Button>
                 </div>
                 <div className="max-h-72 overflow-y-auto rounded-md border divide-y">
