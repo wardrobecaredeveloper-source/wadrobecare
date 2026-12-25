@@ -14,7 +14,14 @@ export const metadata = {
 export default async function NewCampaignPage() {
   await requireAdmin()
   const perms = await getMyPermissionCodes()
-  const products = await query('SELECT id, name FROM "Product" ORDER BY name ASC')
+  // Enriched picker data — category name + price + published state so the
+  // form's product picker can group/filter and show meaningful rows.
+  const products = await query<any>(`
+    SELECT p.id, p.name, p.price, p.published, c.name AS "categoryName"
+    FROM "Product" p
+    LEFT JOIN "Category" c ON c.id = p."categoryId"
+    ORDER BY p.name ASC
+  `)
 
   return (
     <AdminLayout

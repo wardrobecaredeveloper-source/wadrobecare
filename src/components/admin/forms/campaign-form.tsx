@@ -4,7 +4,7 @@ import { useState, useTransition, useMemo } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
-import { Loader2, Save, Trash, X, ChevronDown, Check } from 'lucide-react'
+import { Loader2, Save, Trash, X, Search } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
@@ -12,6 +12,7 @@ import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { Switch } from '@/components/ui/switch'
 import { Badge } from '@/components/ui/badge'
+import { formatNGN } from '@/lib/format'
 import {
   Select,
   SelectContent,
@@ -19,19 +20,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from '@/components/ui/popover'
-import {
-  Command,
-  CommandEmpty,
-  CommandGroup,
-  CommandInput,
-  CommandItem,
-  CommandList,
-} from '@/components/ui/command'
 import { adminCreateCampaign, adminUpdateCampaign, adminDeleteCampaign } from '@/actions/admin'
 import {
   AlertDialog,
@@ -45,7 +33,14 @@ import {
   AlertDialogTrigger,
 } from '@/components/ui/alert-dialog'
 
-type ProductOption = { id: string; name: string }
+type ProductOption = {
+  id: string
+  name: string
+  /** Optional enrichment — shown in the picker when present. */
+  price?: number
+  categoryName?: string | null
+  published?: boolean
+}
 
 type Campaign = {
   id: string
@@ -99,8 +94,8 @@ export function CampaignForm({
   )
   const [audienceTags, setAudienceTags] = useState(campaign?.audienceTags ?? '')
   const [productIds, setProductIds] = useState<string[]>(campaign?.productIds ?? [])
-  const [popoverOpen, setPopoverOpen] = useState(false)
   const [search, setSearch] = useState('')
+  const [categoryFilter, setCategoryFilter] = useState('all')
 
   const selectedProducts = useMemo(
     () =>
@@ -110,15 +105,39 @@ export function CampaignForm({
     [productIds, products],
   )
 
+  const categories = useMemo(() => {
+    const names = new Set<string>()
+    for (const p of products) {
+      if (p.categoryName) names.add(p.categoryName)
+    }
+    return [...names].sort((a, b) => a.localeCompare(b))
+  }, [products])
+
   const filtered = useMemo(() => {
     const needle = search.toLowerCase()
-    return products.filter((p) => p.name.toLowerCase().includes(needle))
-  }, [products, search])
+    return products.filter(
+      (p) =>
+        (categoryFilter === 'all' || p.categoryName === categoryFilter) &&
+        p.name.toLowerCase().includes(needle),
+    )
+  }, [products, search, categoryFilter])
 
   function toggleProduct(id: string) {
     setProductIds((cur) =>
       cur.includes(id) ? cur.filter((p) => p !== id) : [...cur, id],
     )
+  }
+
+  function selectAllFiltered() {
+    setProductIds((cur) => {
+      const next = new Set(cur)
+      for (const p of filtered) next.add(p.id)
+      return [...next]
+    })
+  }
+
+  function clearSelection() {
+    setProductIds([])
   }
 
   function handleSubmit(e: React.FormEvent) {
@@ -251,66 +270,99 @@ export function CampaignForm({
             </CardDescription>
           </CardHeader>
           <CardContent className="p-6 flex flex-col gap-4">
-            <div className="flex flex-col gap-2">
-              <Label>Selected products</Label>
-              <Popover open={popoverOpen} onOpenChange={setPopoverOpen}>
-                <PopoverTrigger asChild>
-                  <Button
+            <div className="flex flex-col gap-3">
+              <div className="flex items-center justify-between">
+                <Label>Products</Label>
+                <span className="text-xs text-muted-foreground">
+                  {productIds.length} of {products.length} selected
+                </span>
+              </div>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <div className="relative flex-1">
+                  <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
+                  <Input
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder="Search products…"
+                    className="pl-8"
+                  />
+                </div>
+                <Select value={categoryFilter} onValueChange={setCategoryFilter}>
+                  <SelectTrigger className="sm:w-56">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All categories</SelectItem>
+                    {categories.map((c) => (
+                      <SelectItem key={c} value={c}>{c}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-muted-foreground">
+                  {filtered.length} shown{filtered.length < products.length ? ` of ${products.length}` : ''}
+                </span>
+                <div className="flex gap-4">
+                  <button
                     type="button"
-                    variant="outline"
-                    role="combobox"
-                    className="justify-between font-normal"
+                    onClick={selectAllFiltered}
+                    disabled={filtered.length === 0}
+                    className="text-foreground underline underline-offset-2 hover:opacity-70 disabled:opacity-40"
                   >
-                    <span className="text-muted-foreground">
-                      {productIds.length === 0
-                        ? 'Select products…'
-                        : `${productIds.length} selected`}
-                    </span>
-                    <ChevronDown className="size-4 opacity-50" />
-                  </Button>
-                </PopoverTrigger>
-                <PopoverContent className="w-[360px] p-0" align="start">
-                  <Command>
-                    <CommandInput
-                      placeholder="Search products…"
-                      value={search}
-                      onValueChange={setSearch}
-                    />
-                    <CommandList className="max-h-72">
-                      <CommandEmpty>No products found.</CommandEmpty>
-                      <CommandGroup>
-                        {filtered.map((p) => {
-                          const selected = productIds.includes(p.id)
-                          return (
-                            <CommandItem
-                              key={p.id}
-                              value={p.id}
-                              onSelect={() => toggleProduct(p.id)}
-                            >
-                              <Check
-                                className={
-                                  'size-4 mr-2 ' +
-                                  (selected ? 'opacity-100' : 'opacity-0')
-                                }
-                              />
-                              {p.name}
-                            </CommandItem>
-                          )
-                        })}
-                      </CommandGroup>
-                    </CommandList>
-                  </Command>
-                </PopoverContent>
-              </Popover>
+                    Select all shown
+                  </button>
+                  <button
+                    type="button"
+                    onClick={clearSelection}
+                    disabled={productIds.length === 0}
+                    className="text-muted-foreground hover:text-foreground underline underline-offset-2 disabled:opacity-40"
+                  >
+                    Clear
+                  </button>
+                </div>
+              </div>
+              <div className="max-h-80 overflow-y-auto rounded-md border divide-y">
+                {filtered.length === 0 ? (
+                  <p className="text-sm text-muted-foreground p-4 text-center">
+                    No products match your search.
+                  </p>
+                ) : (
+                  filtered.map((p) => {
+                    const selected = productIds.includes(p.id)
+                    return (
+                      <label
+                        key={p.id}
+                        className="flex items-center gap-3 p-2.5 hover:bg-muted/50 cursor-pointer"
+                      >
+                        <input
+                          type="checkbox"
+                          className="size-4 shrink-0 accent-foreground"
+                          checked={selected}
+                          onChange={() => toggleProduct(p.id)}
+                        />
+                        <div className="flex-1 min-w-0">
+                          <div className="text-sm font-medium truncate">{p.name}</div>
+                          <div className="text-xs text-muted-foreground truncate">
+                            {p.categoryName ?? 'Uncategorised'}
+                            {typeof p.price === 'number' ? ` · ${formatNGN(p.price)}` : ''}
+                            {p.published === false ? ' · Draft' : ''}
+                          </div>
+                        </div>
+                      </label>
+                    )
+                  })
+                )}
+              </div>
               {selectedProducts.length > 0 ? (
-                <div className="flex flex-wrap gap-1.5 mt-1">
+                <div className="flex flex-wrap gap-1.5">
                   {selectedProducts.map((p) => (
                     <Badge
                       key={p.id}
                       variant="secondary"
-                      className="text-xs pl-2 pr-1 py-0.5 gap-1"
+                      className="text-xs pl-2 pr-1 py-0.5 gap-1 max-w-full"
                     >
-                      {p.name}
+                      <span className="truncate max-w-64">{p.name}</span>
                       <button
                         type="button"
                         onClick={() => toggleProduct(p.id)}
@@ -322,7 +374,7 @@ export function CampaignForm({
                   ))}
                 </div>
               ) : (
-                <p className="text-xs text-muted-foreground mt-1">
+                <p className="text-xs text-muted-foreground">
                   No products selected — discount applies to whole cart.
                 </p>
               )}

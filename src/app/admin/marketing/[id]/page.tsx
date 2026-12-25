@@ -36,7 +36,12 @@ export default async function EditCampaignPage({
       `,
       [id],
     ),
-    query<any>('SELECT id, name, slug, price FROM "Product" ORDER BY name ASC'),
+    query<any>(`
+      SELECT p.id, p.name, p.price, p.published, c.name AS "categoryName"
+      FROM "Product" p
+      LEFT JOIN "Category" c ON c.id = p."categoryId"
+      ORDER BY p.name ASC
+    `),
   ])
   if (!campaign) notFound()
 

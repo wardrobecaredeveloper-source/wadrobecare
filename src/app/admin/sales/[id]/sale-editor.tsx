@@ -3,13 +3,20 @@
 import { Fragment, useMemo, useRef, useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
-import { Loader2, Save, Send, Check, X, Trash2, Plus, Search, Pin, Camera, Clock, CalendarClock, AlertTriangle, Ban } from 'lucide-react'
+import { Loader2, Save, Send, Check, X, Trash2, Plus, Search, Pin, Camera, Clock, CalendarClock, AlertTriangle, Ban, ListPlus } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { Label } from '@/components/ui/label'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import {
   saveSaleDraftAction,
   saveSaleItemsAction,
@@ -183,6 +190,7 @@ export function SaleEditor({
   const [defaultPct, setDefaultPct] = useState(sale.defaultPct)
   const [pins, setPins] = useState<string[]>(sale.pins)
   const [pickerQuery, setPickerQuery] = useState('')
+  const [pickerCategory, setPickerCategory] = useState('all')
 
   // Homepage & rules
   const [home, setHome] = useState(sale.home)
@@ -213,13 +221,41 @@ export function SaleEditor({
   const liveOrScheduled = eff === 'LIVE' || eff === 'SCHEDULED'
 
   const addedIds = useMemo(() => new Set([...items.map((i) => i.productId), ...staged.map((i) => i.productId)]), [items, staged])
+  const pickerCategories = useMemo(() => {
+    const names = new Set<string>()
+    for (const p of catalogue) {
+      if (p.categoryName) names.add(p.categoryName)
+    }
+    return [...names].sort((a, b) => a.localeCompare(b))
+  }, [catalogue])
   const pickerResults = useMemo(() => {
     const needle = pickerQuery.trim().toLowerCase()
     return catalogue
       .filter((p) => !addedIds.has(p.id))
+      .filter((p) => pickerCategory === 'all' || p.categoryName === pickerCategory)
       .filter((p) => needle === '' || p.name.toLowerCase().includes(needle))
       .slice(0, 40)
-  }, [catalogue, pickerQuery, addedIds])
+  }, [catalogue, pickerQuery, pickerCategory, addedIds])
+
+  /** Bulk add every product currently matching the picker filters — e.g.
+   * category "Jeans" + empty search = all jeans in two clicks. */
+  function addAllPickerResults() {
+    if (pickerResults.length === 0) return
+    const target = canEdit ? 'draft' : 'staged'
+    let added = 0
+    for (const p of pickerResults) {
+      if (!addedIds.has(p.id)) {
+        addFromCatalogue(p, target)
+        added++
+      }
+    }
+    if (added > 0) {
+      toast.success(
+        `Added ${added} product${added === 1 ? '' : 's'} to the ${target === 'draft' ? 'draft' : 'staging list'} — set their discounts below.`,
+      )
+      setPickerQuery('')
+    }
+  }
 
   // ── Live review (the client's mockup step 5): same pure logic the server runs ──
   const review = useMemo(() => {
@@ -612,19 +648,45 @@ export function SaleEditor({
                 </CardTitle>
               </CardHeader>
               <CardContent className="p-4 space-y-3">
-                <div className="relative">
-                  <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
-                  <Input
-                    value={pickerQuery}
-                    onChange={(e) => setPickerQuery(e.target.value)}
-                    placeholder="Search products by name…"
-                    className="pl-8"
-                  />
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <div className="relative flex-1">
+                    <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
+                    <Input
+                      value={pickerQuery}
+                      onChange={(e) => setPickerQuery(e.target.value)}
+                      placeholder="Search products by name…"
+                      className="pl-8"
+                    />
+                  </div>
+                  <Select value={pickerCategory} onValueChange={setPickerCategory}>
+                    <SelectTrigger className="sm:w-52">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all">All categories</SelectItem>
+                      {pickerCategories.map((c) => (
+                        <SelectItem key={c} value={c}>{c}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={addAllPickerResults}
+                    disabled={pickerResults.length === 0}
+                    className="shrink-0 self-start sm:self-auto"
+                  >
+                    <ListPlus className="size-4" />
+                    Add all {pickerResults.length} matching
+                  </Button>
                 </div>
                 <div className="max-h-72 overflow-y-auto rounded-md border divide-y">
                   {pickerResults.length === 0 ? (
                     <p className="text-sm text-muted-foreground p-4 text-center">
-                      {pickerQuery.trim() === '' ? 'No more products to add.' : 'No products match your search.'}
+                      {pickerQuery.trim() === '' && pickerCategory === 'all'
+                        ? 'No more products to add.'
+                        : 'No products match your filters.'}
                     </p>
                   ) : (
                     pickerResults.map((p) => (
