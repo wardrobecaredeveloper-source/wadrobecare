@@ -1,54 +1,31 @@
 #!/usr/bin/env python3
-"""Build labeled contact sheets (grid of thumbs) from scripts/orig/*.jpg
-so a human/model can classify each photo. Index map -> scripts/sheet-index.json"""
-import json
-from pathlib import Path
-from PIL import Image, ImageDraw, ImageFont
+"""Contact sheet: N frames -> one grid image with timestamp labels."""
+import sys, glob
+from PIL import Image, ImageDraw
 
-ROOT = Path("/home/z/my-project")
-ORIG = ROOT / "scripts" / "orig"
-SHEETS = ROOT / "scripts" / "sheets"
-SHEETS.mkdir(exist_ok=True)
+pattern = sys.argv[1]
+out = sys.argv[2]
+cols = int(sys.argv[3]) if len(sys.argv) > 3 else 4
 
-THUMB = 260
-LABEL_H = 34
-COLS, ROWS = 4, 3
-PER = COLS * ROWS
+files = sorted(glob.glob(pattern))
+assert files, "no frames"
+imgs = [Image.open(f) for f in files]
+w, h = imgs[0].size
+scale = 560 / w
+tw, th = int(w * scale), int(h * scale)
+imgs = [im.resize((tw, th)) for im in imgs]
 
-files = sorted(ORIG.glob("*.jpg"))
-try:
-    font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 20)
-except Exception:
-    font = ImageFont.load_default()
-
-index = {}
-page = 0
-for start in range(0, len(files), PER):
-    batch = files[start:start + PER]
-    W, H = COLS * THUMB, ROWS * (THUMB + LABEL_H)
-    sheet = Image.new("RGB", (W, H), "white")
-    draw = ImageDraw.Draw(sheet)
-    for i, f in enumerate(batch):
-        idx = start + i
-        index[str(idx)] = f.stem
-        r, c = divmod(i, COLS)
-        x0, y0 = c * THUMB, r * (THUMB + LABEL_H)
-        try:
-            im = Image.open(f).convert("RGB")
-            w, h = im.size
-            s = min(w, h)
-            im = im.crop(((w - s) // 2, (h - s) // 2, (w + s) // 2, (h + s) // 2)).resize((THUMB, THUMB))
-            sheet.paste(im, (x0, y0 + LABEL_H))
-        except Exception as e:
-            draw.text((x0 + 10, y0 + LABEL_H + 100), f"UNREADABLE {e}", fill="red", font=font)
-        draw.rectangle([x0, y0, x0 + 90, y0 + LABEL_H], fill="black")
-        draw.text((x0 + 8, y0 + 6), f"#{idx:02d}", fill="white", font=font)
-        tail = f.stem[-10:]
-        draw.text((x0 + 95, y0 + 6), tail, fill="black", font=font)
-    out = SHEETS / f"sheet-{page}.jpg"
-    sheet.save(out, quality=82)
-    print(f"{out.name}: #{start:02d}..#{start + len(batch) - 1:02d}")
-    page += 1
-
-(ROOT / "scripts" / "sheet-index.json").write_text(json.dumps(index, indent=1))
-print(f"total images: {len(files)}")
+label_h = 22
+rows = (len(imgs) + cols - 1) // cols
+sheet = Image.new('RGB', (cols * tw + (cols + 1) * 8,
+                          rows * (th + label_h) + (rows + 1) * 8), 'white')
+d = ImageDraw.Draw(sheet)
+for i, im in enumerate(imgs):
+    r, c = divmod(i, cols)
+    x = 8 + c * (tw + 8)
+    y = 8 + r * (th + label_h + 8)
+    sheet.paste(im, (x, y))
+    d.rectangle([x, y, x + 60, y + 18], fill='black')
+    d.text((x + 4, y + 3), f"#{i+1}", fill='white')
+sheet.save(out, quality=72)
+print(f"sheet {out}: {sheet.size}, {len(imgs)} frames")
