@@ -361,10 +361,20 @@ export async function getHubData(rootSlug: string, groups: { label: string; subs
         const catRows = await query(`SELECT ${CATEGORY_COLUMNS} FROM "Category" WHERE slug = $1`, [sub.slug])
         const category = catRows[0] ? mapCategoryRow(catRows[0]) : null
         if (!category) return null
-        const prodRows = await query(
-          `SELECT p.id, p.name, p.slug, p.price, p."salePrice"\n           FROM "Product" p WHERE p.published = true AND p."categoryId" = $1\n           ORDER BY p.featured DESC, p."createdAt" DESC LIMIT 4`,
-          [category.id],
-        )
+        // Product rail (4 thumbs) runs alongside the real published count for
+        // this category — the rail is capped at 4, but the count shown to
+        // shoppers must be the true catalogue size (e.g. "97 pieces"), not
+        // the rail length.
+        const [prodRows, countRow] = await Promise.all([
+          query(
+            `SELECT p.id, p.name, p.slug, p.price, p."salePrice"\n           FROM "Product" p WHERE p.published = true AND p."categoryId" = $1\n           ORDER BY p.featured DESC, p."createdAt" DESC LIMIT 4`,
+            [category.id],
+          ),
+          queryOne<any>(
+            `SELECT COUNT(*)::int AS count FROM "Product" p WHERE p.published = true AND p."categoryId" = $1`,
+            [category.id],
+          ),
+        ])
         const imageRows = prodRows.length > 0
           ? await query(`SELECT "productId", id, CASE WHEN url LIKE 'data:%' THEN '/api/product-images/' || id ELSE url END AS url, "altText", position FROM "ProductImage" WHERE "productId" = ANY($1::text[]) ORDER BY position ASC`, [prodRows.map(p => p.id)])
           : []
@@ -379,7 +389,7 @@ export async function getHubData(rootSlug: string, groups: { label: string; subs
           groupLabel: group.label,
           section: {
             slug: category.slug, name: sub.label, description: sub.description,
-            count: mappedProducts.length, products: mappedProducts,
+            count: num(countRow?.count ?? 0), products: mappedProducts,
           },
         }
       }),
@@ -407,7 +417,7 @@ export async function getHubData(rootSlug: string, groups: { label: string; subs
   })
 }
 
-export async function getProducts(params: {
+export type ProductQueryParams = {
   category?: string
   search?: string
   sort?: string
@@ -416,15 +426,23 @@ export async function getProducts(params: {
   size?: string
   tag?: string
   limit?: number
+  page?: number
   featuredOnly?: boolean
   publishedOnly?: boolean
-}) {
+}
+
+/**
+ * Shared WHERE builder for storefront product listings. Used by BOTH the
+ * page query and the COUNT query so a paginated total always matches the
+ * filtered result exactly.
+ */
+async function buildProductFilters(
+  params: Pick<ProductQueryParams, 'category' | 'search' | 'tag' | 'minPrice' | 'maxPrice' | 'size' | 'featuredOnly' | 'publishedOnly'>,
+): Promise<{ whereSql: string; paramsArr: any[] }> {
   const {
-    category, search, sort = 'featured', minPrice, maxPrice, size, tag,
-    limit = 50, featuredOnly, publishedOnly = true,
+    category, search, tag, minPrice, maxPrice, size, featuredOnly, publishedOnly = true,
   } = params
 
-  // Build dynamic WHERE clause
   const conditions: string[] = []
   const paramsArr: any[] = []
   let paramIdx = 1
@@ -488,27 +506,83 @@ export async function getProducts(params: {
     conditions.push(`p.featured = true`)
   }
 
-  const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : ''
+  const whereSql = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : ''
+  return { whereSql, paramsArr }
+}
 
-  const orderByClause =
-    sort === 'newest' ? `ORDER BY p."createdAt" DESC` :
-    sort === 'price-asc' ? `ORDER BY p.price ASC` :
-    sort === 'price-desc' ? `ORDER BY p.price DESC` :
-    `ORDER BY p.featured DESC`
-
-  const rows = await query(
-    `SELECT ${PRODUCT_COLUMNS} FROM "Product" p ${whereClause} ${orderByClause} LIMIT $${paramIdx}`,
-    [...paramsArr, limit],
+/**
+ * Deterministic ORDER BY for product listings. Every sort ends with a
+ * createdAt + id tiebreaker — required so paginated pages are stable
+ * (otherwise rows can repeat or vanish between pages).
+ */
+function productOrderBy(sort?: string): string {
+  return (
+    sort === 'newest' ? `ORDER BY p."createdAt" DESC, p.id DESC` :
+    sort === 'price-asc' ? `ORDER BY p.price ASC, p."createdAt" DESC, p.id DESC` :
+    sort === 'price-desc' ? `ORDER BY p.price DESC, p."createdAt" DESC, p.id DESC` :
+    `ORDER BY p.featured DESC, p."createdAt" DESC, p.id DESC`
   )
+}
+
+/** Map raw rows and attach relations + campaign pricing. */
+async function hydrateProducts(rows: Record<string, any>[]): Promise<Record<string, any>[]> {
   const products = rows.map(mapProductRow)
   await attachProductRelations(products)
-
   // Attach campaign prices: if a product is in a LIVE or SCHEDULED sale,
   // override its salePrice + add campaignPct/saleName so the ProductCard
   // shows the discounted price (not just the manual salePrice).
   await attachCampaignPrices(products)
-
   return products
+}
+
+export async function getProducts(params: ProductQueryParams) {
+  const { sort = 'featured', limit = 50, page } = params
+  const { whereSql, paramsArr } = await buildProductFilters(params)
+
+  const offset = page && page > 1 ? (page - 1) * limit : 0
+  let sql = `SELECT ${PRODUCT_COLUMNS} FROM "Product" p ${whereSql} ${productOrderBy(sort)} LIMIT $${paramsArr.length + 1}`
+  const bindParams: any[] = [...paramsArr, limit]
+  if (offset > 0) {
+    sql += ` OFFSET $${paramsArr.length + 2}`
+    bindParams.push(offset)
+  }
+  const rows = await query(sql, bindParams)
+  return hydrateProducts(rows)
+}
+
+/**
+ * Paginated storefront listing used by /shop. Returns the page slice AND the
+ * filtered total so the grid can show "24 of 97 products" plus page
+ * controls. The requested page is clamped to the last page, so a stale link
+ * (e.g. a category that shrank) renders the last page instead of an empty
+ * grid.
+ */
+export async function getProductsPage(
+  params: ProductQueryParams & { page?: number; pageSize?: number },
+): Promise<{
+  products: Record<string, any>[]
+  total: number
+  page: number
+  pageSize: number
+  totalPages: number
+}> {
+  const { sort = 'featured', page = 1, pageSize = 24 } = params
+  const { whereSql, paramsArr } = await buildProductFilters(params)
+
+  const countRow = await queryOne<any>(
+    `SELECT COUNT(*)::int AS total FROM "Product" p ${whereSql}`,
+    paramsArr,
+  )
+  const total = num(countRow?.total ?? 0)
+  const totalPages = Math.max(1, Math.ceil(total / pageSize))
+  const safePage = Math.min(Math.max(1, page), totalPages)
+
+  const rows = await query(
+    `SELECT ${PRODUCT_COLUMNS} FROM "Product" p ${whereSql} ${productOrderBy(sort)} LIMIT $${paramsArr.length + 1} OFFSET $${paramsArr.length + 2}`,
+    [...paramsArr, pageSize, (safePage - 1) * pageSize],
+  )
+  const products = await hydrateProducts(rows)
+  return { products, total, page: safePage, pageSize, totalPages }
 }
 
 /**

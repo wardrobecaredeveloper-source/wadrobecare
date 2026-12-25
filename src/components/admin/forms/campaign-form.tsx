@@ -40,6 +40,8 @@ type ProductOption = {
   price?: number
   categoryName?: string | null
   published?: boolean
+  /** First product image (data: URIs rewritten server-side to the image route). */
+  image?: string | null
 }
 
 type Campaign = {
@@ -341,6 +343,25 @@ export function CampaignForm({
                           checked={selected}
                           onChange={() => toggleProduct(p.id)}
                         />
+                        {/* Small product image so items are visually identifiable,
+                            not just a name + price. Portrait crop matches the
+                            catalogue's 3:4 product photography. */}
+                        {p.image ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={p.image}
+                            alt=""
+                            loading="lazy"
+                            className="h-12 w-9 shrink-0 rounded-sm border border-border bg-muted object-cover"
+                          />
+                        ) : (
+                          <span
+                            aria-hidden
+                            className="h-12 w-9 shrink-0 rounded-sm border border-border bg-muted/60 flex items-center justify-center"
+                          >
+                            <span className="text-[9px] uppercase tracking-wide text-muted-foreground/70">No img</span>
+                          </span>
+                        )}
                         <div className="flex-1 min-w-0">
                           <div className="text-sm font-medium truncate">{p.name}</div>
                           <div className="text-xs text-muted-foreground truncate">
@@ -360,8 +381,12 @@ export function CampaignForm({
                     <Badge
                       key={p.id}
                       variant="secondary"
-                      className="text-xs pl-2 pr-1 py-0.5 gap-1 max-w-full"
+                      className="text-xs pl-1.5 pr-1 py-0.5 gap-1.5 max-w-full"
                     >
+                      {p.image ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img src={p.image} alt="" className="h-5 w-3.5 rounded-[2px] object-cover shrink-0" />
+                      ) : null}
                       <span className="truncate max-w-64">{p.name}</span>
                       <button
                         type="button"

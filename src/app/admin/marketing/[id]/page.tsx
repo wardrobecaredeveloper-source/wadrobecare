@@ -37,9 +37,16 @@ export default async function EditCampaignPage({
       [id],
     ),
     query<any>(`
-      SELECT p.id, p.name, p.price, p.published, c.name AS "categoryName"
+      SELECT p.id, p.name, p.price, p.published, c.name AS "categoryName", img.url AS image
       FROM "Product" p
       LEFT JOIN "Category" c ON c.id = p."categoryId"
+      LEFT JOIN LATERAL (
+        SELECT CASE WHEN pi.url LIKE 'data:%' THEN '/api/product-images/' || pi.id ELSE pi.url END AS url
+        FROM "ProductImage" pi
+        WHERE pi."productId" = p.id
+        ORDER BY pi.position ASC
+        LIMIT 1
+      ) img ON true
       ORDER BY p.name ASC
     `),
   ])

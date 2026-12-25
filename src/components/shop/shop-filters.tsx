@@ -35,6 +35,9 @@ export function ShopFilters({ categories, sizes, priceRange, productCount }: Fil
     const sp = new URLSearchParams(params.toString())
     if (value === null || value === '') sp.delete(key)
     else sp.set(key, value)
+    // Changing a filter changes the result set — jump back to page 1 so the
+    // user never lands on a stale out-of-range page of the new result.
+    sp.delete('page')
     router.push(`/shop?${sp.toString()}`, { scroll: false })
   }
 

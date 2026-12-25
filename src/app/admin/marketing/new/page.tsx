@@ -14,12 +14,20 @@ export const metadata = {
 export default async function NewCampaignPage() {
   await requireAdmin()
   const perms = await getMyPermissionCodes()
-  // Enriched picker data — category name + price + published state so the
-  // form's product picker can group/filter and show meaningful rows.
+  // Enriched picker data — category name + price + published state + first
+  // product image (data: URIs rewritten to the lightweight image route) so
+  // the form's product picker can group/filter and show identifiable rows.
   const products = await query<any>(`
-    SELECT p.id, p.name, p.price, p.published, c.name AS "categoryName"
+    SELECT p.id, p.name, p.price, p.published, c.name AS "categoryName", img.url AS image
     FROM "Product" p
     LEFT JOIN "Category" c ON c.id = p."categoryId"
+    LEFT JOIN LATERAL (
+      SELECT CASE WHEN pi.url LIKE 'data:%' THEN '/api/product-images/' || pi.id ELSE pi.url END AS url
+      FROM "ProductImage" pi
+      WHERE pi."productId" = p.id
+      ORDER BY pi.position ASC
+      LIMIT 1
+    ) img ON true
     ORDER BY p.name ASC
   `)
 
