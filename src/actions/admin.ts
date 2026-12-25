@@ -1078,6 +1078,10 @@ export async function adminDeleteCampaign(id: string) {
   try {
     const c = await queryOne<any>(`SELECT name, type FROM "Campaign" WHERE id = $1`, [id])
     if (!c) return { ok: false, error: 'Campaign not found' }
+    // Delete child rows explicitly — the live DB's FK (created by raw SQL,
+    // not prisma migrate) lacks ON DELETE CASCADE, so deleting a campaign
+    // that has products otherwise fails on the constraint.
+    await query(`DELETE FROM "CampaignProduct" WHERE "campaignId" = $1`, [id])
     await query(`DELETE FROM "Campaign" WHERE id = $1`, [id])
     await auditLog({
       actorId: user.id,
