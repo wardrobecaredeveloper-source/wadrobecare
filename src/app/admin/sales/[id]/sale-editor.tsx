@@ -1,6 +1,6 @@
 'use client'
 
-import { Fragment, useMemo, useRef, useState, useTransition } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
 import { Loader2, Save, Send, Check, X, Trash2, Plus, Search, Pin, Camera, Clock, CalendarClock, AlertTriangle, Ban, ListPlus } from 'lucide-react'
@@ -191,6 +191,15 @@ export function SaleEditor({
   const [pins, setPins] = useState<string[]>(sale.pins)
   const [pickerQuery, setPickerQuery] = useState('')
   const [pickerCategory, setPickerCategory] = useState('all')
+  // How many picker rows are rendered. Starts at 40 (fast first paint of the
+  // scroll box); "Show more" grows it by 40 and "Show all" uncaps it —
+  // the client's staff need to SEE every matching product (e.g. all 99
+  // polo shirts), not just the first 40. Reset when the filters change so a
+  // fresh search starts snappy again.
+  const [pickerLimit, setPickerLimit] = useState(40)
+  useEffect(() => {
+    setPickerLimit(40)
+  }, [pickerQuery, pickerCategory])
 
   // Homepage & rules
   const [home, setHome] = useState(sale.home)
@@ -229,7 +238,8 @@ export function SaleEditor({
     return [...names].sort((a, b) => a.localeCompare(b))
   }, [catalogue])
   /** Full match set behind the current filters — the Add-all action uses this
-   * (the visible list below is capped to 40 rows, the bulk add is not). */
+   * (the visible list below grows with Show more / Show all, the bulk add is
+   * never capped). */
   const pickerMatches = useMemo(() => {
     const needle = pickerQuery.trim().toLowerCase()
     return catalogue
@@ -237,7 +247,7 @@ export function SaleEditor({
       .filter((p) => pickerCategory === 'all' || p.categoryName === pickerCategory)
       .filter((p) => needle === '' || p.name.toLowerCase().includes(needle))
   }, [catalogue, pickerQuery, pickerCategory, addedIds])
-  const pickerResults = useMemo(() => pickerMatches.slice(0, 40), [pickerMatches])
+  const pickerResults = useMemo(() => pickerMatches.slice(0, pickerLimit), [pickerMatches, pickerLimit])
 
   /** Bulk add every product currently matching the picker filters — e.g.
    * category "Jeans" + empty search = all jeans in two clicks. */
@@ -716,6 +726,19 @@ export function SaleEditor({
                         <Plus className="size-4 shrink-0 text-muted-foreground" />
                       </button>
                     ))
+                  )}
+                  {pickerMatches.length > pickerResults.length && (
+                    <div className="flex flex-wrap items-center justify-center gap-2 p-2.5 border-t bg-muted/30 text-xs text-muted-foreground">
+                      <span className="tabular-nums">
+                        Showing {pickerResults.length} of {pickerMatches.length}
+                      </span>
+                      <Button type="button" variant="outline" size="sm" onClick={() => setPickerLimit((n) => n + 40)}>
+                        Show 40 more
+                      </Button>
+                      <Button type="button" variant="outline" size="sm" onClick={() => setPickerLimit(pickerMatches.length)}>
+                        Show all {pickerMatches.length}
+                      </Button>
+                    </div>
                   )}
                 </div>
                 <p className="text-xs text-muted-foreground">
