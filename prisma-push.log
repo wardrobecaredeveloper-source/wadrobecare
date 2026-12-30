@@ -1,0 +1,2 @@
+Prisma schema loaded from prisma/schema.prisma
+Datasource "db": PostgreSQL database "postgres" at "aws-0-eu-west-1.pooler.supabase.com:6543"

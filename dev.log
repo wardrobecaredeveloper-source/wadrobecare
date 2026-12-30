@@ -1,0 +1,12 @@
+⚠ Invalid next.config.ts options detected: 
+⚠     Unrecognized key(s) in object: 'serverActions'
+⚠ See more info here: https://nextjs.org/docs/messages/invalid-next-config
+▲ Next.js 16.1.0 (Turbopack)
+- Local:         http://localhost:3000
+- Network:       http://0.0.0.0:3000
+- Environments: .env
+
+✓ Starting...
+✓ Ready in 926ms
+○ Compiling /product/[slug] ...
+ GET /product/ca-mens-regular-fit-stretch-denim-jeans-medium-blue-wash 200 in 11.4s (compile: 4.4s, proxy.ts: 110ms, render: 6.9s)
