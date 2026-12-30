@@ -312,3 +312,23 @@ Verification:
 - Committed locally as c94f94a "feat(sales): campaign approval email notifications".
 
 DEPLOY BLOCKED: git push wadrobecare main fails — the 40-char PAT embedded in the wadrobecare remote URL returns 401 (revoked/expired). Repo is public so ls-remote still works. User must refresh the token or push c94f94a themselves.
+
+---
+Task ID: campaign-picker-40-cap-fix
+Agent: main
+Task: Client's admin handler reported "99 products for collar shirts category but only 40 showing — 40 out of 80". Screenshot = campaign product picker on the Sales/Deals editor.
+
+Investigation:
+- Storefront verified LIVE and correct: /shop?category=polo-shirts pages all 94 published products (4 pages x 24, page 5 clamps to page 4); /shop?category=jeans shows all 46 published across 2 pages. The Dec-25 pagination fix (512898a, run 158) is live.
+- Admin dashboard "99" vs storefront "94": 5 polo shirts are unpublished drafts (storefront correctly filters published=true).
+- ROOT CAUSE of the "40": sale-editor.tsx line ~240 hard-capped the picker's scroll list at `pickerMatches.slice(0, 40)` — the visible list stopped at 40 rows even when 99 matched (the "Add all 99 matching" button did add them all, which is why the button text said "(showing 40)").
+
+Fix (sale-editor.tsx, +26/-3):
+- pickerLimit state (initial 40) + useEffect reset on search/category change.
+- Footer inside the scroll box: "Showing X of Y" + "Show 40 more" + "Show all N" buttons.
+- First paint stays fast; full catalogue always reachable; bulk add-all unchanged.
+- Marketing campaign form picker verified — no cap there.
+
+Verification: tsc --noEmit --skipLibCheck = 99 lines, all pre-existing, none in sale-editor; npm run build:vinext = Build complete.
+
+Deploy: committed 0fee164 and pushed to wadrobecare main. Run 159 (emails, queued ~45 min without a runner) was CANCELLED to clear the workflow concurrency group — run 160 (head 0fee164) contains BOTH commits (approval emails + picker fix). Run 160 queued ~15 min and counting due to GitHub runner congestion (repo is public, Actions is free — not billing). If it expires, re-dispatch from the Actions tab (workflow_dispatch is enabled).
