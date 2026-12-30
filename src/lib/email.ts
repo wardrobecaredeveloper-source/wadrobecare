@@ -612,6 +612,175 @@ export async function notifyAdminServiceEnquiry(input: {
 }
 
 // ────────────────────────────────────────────────────────────
+// 7. Sale/Deal campaign approval workflow alerts
+//    (merchandiser submits → owner approves, or sends back)
+// ────────────────────────────────────────────────────────────
+
+/** Shared campaign summary block for the approval emails. */
+function saleSummaryBlock(input: {
+  saleName: string
+  kind: string
+  itemCount: number
+  defaultPct: number
+  startsAt?: string | null
+  endsAt?: string | null
+}): string {
+  const schedule = [
+    input.startsAt && `<strong>Starts:</strong> ${saleDateTime(input.startsAt)}`,
+    input.endsAt && `<strong>Ends:</strong> ${saleDateTime(input.endsAt)}`,
+  ].filter(Boolean).join('<br>')
+  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:16px 0;background:${C.paper};border:1px solid ${C.line};">
+    <tr><td style="padding:16px 20px;font-family:Helvetica,Arial,sans-serif;font-size:13px;line-height:20px;color:${C.muted};">
+      <strong style="color:${C.ink};letter-spacing:1px;">CAMPAIGN</strong><br>
+      ${escapeHtml(input.saleName)}<br>
+      ${input.itemCount} product${input.itemCount === 1 ? '' : 's'} &middot; up to ${input.defaultPct}% off &middot; ${escapeHtml(String(input.kind).toLowerCase())}
+      ${schedule ? `<br>${schedule}` : ''}
+    </td></tr>
+  </table>`
+}
+
+/** "12 Feb 2026, 2:30 pm" style for emails; falls back to the raw value. */
+function saleDateTime(iso?: string | null): string {
+  if (!iso) return ''
+  const d = new Date(iso)
+  if (isNaN(d.getTime())) return String(iso)
+  return d.toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })
+}
+
+/**
+ * Owner alert: a merchandiser submitted a sale/deal campaign for approval.
+ * Nothing goes live until the owner opens the campaign and presses
+ * "Approve & Publish".
+ */
+export async function notifyOwnersSaleSubmitted(
+  input: {
+    saleId: string
+    saleName: string
+    kind: string
+    itemCount: number
+    defaultPct: number
+    startsAt?: string | null
+    endsAt?: string | null
+    submittedBy: string
+  },
+  adminEmail: string | null | undefined,
+): Promise<EmailSendResult> {
+  const target = adminEmail || process.env.ADMIN_NOTIFY_EMAIL
+  if (!target) {
+    console.log('[email] sale approval alert skipped (no admin email)')
+    return { ok: false, skipped: true, error: 'no-admin-email' }
+  }
+  const html = layout({
+    title: `Campaign "${input.saleName}" needs your approval`,
+    preheader: `${input.submittedBy} submitted "${input.saleName}" for approval`,
+    body: `
+      <div style="margin:0 0 20px;color:${C.ink};font-family:Helvetica,Arial,sans-serif;font-size:13px;letter-spacing:1px;">
+        <span style="background:#fff3d6;border:1px solid ${C.line};padding:6px 14px;">PENDING APPROVAL</span>
+      </div>
+      <p style="margin:8px 0 20px;color:${C.muted};font-family:Helvetica,Arial,sans-serif;font-size:14px;line-height:22px;">
+        <strong style="color:${C.ink};">${escapeHtml(input.submittedBy)}</strong> submitted a campaign for your approval.
+        It stays offline — customers see no changes — until you approve it.
+      </p>
+      ${saleSummaryBlock(input)}
+      ${button(`${baseUrl()}/admin/sales/${input.saleId}`, 'REVIEW & APPROVE')}
+      <p style="margin:16px 0 0;color:${C.muted};font-family:Helvetica,Arial,sans-serif;font-size:12px;line-height:18px;">
+        Open the campaign and press <strong style="color:${C.ink};">Approve &amp; Publish</strong> to take it live,
+        or <strong style="color:${C.ink};">Send back</strong> to return it to the merchandiser with a note on what to fix.
+      </p>
+    `,
+  })
+  return sendEmail({
+    to: target,
+    subject: `Approval needed: campaign "${input.saleName}" is waiting`,
+    html,
+  })
+}
+
+/**
+ * Creator alert: the owner approved the campaign — it is now live
+ * (or scheduled for its start date).
+ */
+export async function notifySaleApproved(
+  input: {
+    saleId: string
+    saleName: string
+    kind: string
+    itemCount: number
+    defaultPct: number
+    startsAt?: string | null
+    endsAt?: string | null
+    liveLabel: string
+    approvedBy: string
+  },
+  creatorEmail: string,
+): Promise<EmailSendResult> {
+  const html = layout({
+    title: `Campaign "${input.saleName}" approved`,
+    preheader: `Approved by ${input.approvedBy} — now ${input.liveLabel}`,
+    body: `
+      <div style="margin:0 0 20px;color:${C.ink};font-family:Helvetica,Arial,sans-serif;font-size:13px;letter-spacing:1px;">
+        <span style="background:#e6f4ec;border:1px solid ${C.line};padding:6px 14px;">APPROVED — ${escapeHtml(input.liveLabel.toUpperCase())}</span>
+      </div>
+      <p style="margin:8px 0 20px;color:${C.muted};font-family:Helvetica,Arial,sans-serif;font-size:14px;line-height:22px;">
+        <strong style="color:${C.ink};">${escapeHtml(input.approvedBy)}</strong> approved your campaign.
+        It is now <strong style="color:${C.good};">${escapeHtml(input.liveLabel)}</strong> on the store.
+      </p>
+      ${saleSummaryBlock(input)}
+      ${button(`${baseUrl()}/admin/sales/${input.saleId}/results`, 'VIEW RESULTS')}
+    `,
+  })
+  return sendEmail({
+    to: creatorEmail,
+    subject: `Approved: campaign "${input.saleName}" is now ${input.liveLabel}`,
+    html,
+  })
+}
+
+/**
+ * Creator alert: the owner sent the campaign back to draft with a note
+ * explaining what to fix.
+ */
+export async function notifySaleSentBack(
+  input: {
+    saleId: string
+    saleName: string
+    kind: string
+    itemCount: number
+    defaultPct: number
+    note: string
+    sentBackBy: string
+  },
+  creatorEmail: string,
+): Promise<EmailSendResult> {
+  const html = layout({
+    title: `Campaign "${input.saleName}" was sent back`,
+    preheader: `${input.sentBackBy} asked for changes before approval`,
+    body: `
+      <div style="margin:0 0 20px;color:${C.ink};font-family:Helvetica,Arial,sans-serif;font-size:13px;letter-spacing:1px;">
+        <span style="background:#fdeaea;border:1px solid ${C.line};padding:6px 14px;">SENT BACK TO DRAFT</span>
+      </div>
+      <p style="margin:8px 0 20px;color:${C.muted};font-family:Helvetica,Arial,sans-serif;font-size:14px;line-height:22px;">
+        <strong style="color:${C.ink};">${escapeHtml(input.sentBackBy)}</strong> reviewed your campaign and sent it back for changes.
+        It is a draft again — fix the note below, then resubmit it for approval.
+      </p>
+      ${saleSummaryBlock(input)}
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:16px 0;background:${C.paper};border:1px solid ${C.line};">
+        <tr><td style="padding:16px 20px;font-family:Helvetica,Arial,sans-serif;font-size:13px;line-height:20px;color:${C.muted};">
+          <strong style="color:${C.ink};letter-spacing:1px;">WHAT TO FIX</strong><br>
+          ${escapeHtml(input.note)}
+        </td></tr>
+      </table>
+      ${button(`${baseUrl()}/admin/sales/${input.saleId}`, 'OPEN CAMPAIGN')}
+    `,
+  })
+  return sendEmail({
+    to: creatorEmail,
+    subject: `Changes needed: campaign "${input.saleName}" was sent back`,
+    html,
+  })
+}
+
+// ────────────────────────────────────────────────────────────
 // Email verification
 // ────────────────────────────────────────────────────────────
 

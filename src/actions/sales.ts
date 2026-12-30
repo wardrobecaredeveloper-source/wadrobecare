@@ -35,6 +35,11 @@ import {
   DEFAULT_SETTINGS,
 } from '@/lib/deals/types'
 import { checkSale, blockers } from '@/lib/deals/checks'
+import {
+  notifyOwnersSaleSubmitted,
+  notifySaleApproved,
+  notifySaleSentBack,
+} from '@/lib/email'
 import { effectiveStatus } from '@/lib/deals/status'
 import { itemPct } from '@/lib/deals/pricing'
 
@@ -58,6 +63,33 @@ async function requireStaff(): Promise<{ user: any; role: DealsRole }> {
   const user = await getCurrentStaffUser()
   if (!user) redirect('/admin/login')
   return { user, role: dealsRole(user.role) }
+}
+
+/**
+ * Addresses to email when a campaign awaits the owner's approval:
+ * every active ADMIN user except the actor; if none, the store's
+ * supportEmail / ADMIN_NOTIFY_EMAIL so a solo store still hears about it.
+ */
+async function ownerNotifyEmails(excludeUserId?: string): Promise<string[]> {
+  const owners = await query<{ email: string }>(
+    `SELECT email FROM "User" WHERE role = 'ADMIN' AND active = TRUE AND id <> COALESCE($1, '')`,
+    [excludeUserId ?? null],
+  ).catch(() => [] as { email: string }[])
+  if (owners.length > 0) return owners.map((o) => o.email).filter(Boolean)
+  const settings = await queryOne<{ supportEmail: string | null }>(
+    `SELECT "supportEmail" FROM "AdminSettings" WHERE id = 'singleton'`,
+  ).catch(() => null)
+  const fallback = settings?.supportEmail || process.env.ADMIN_NOTIFY_EMAIL
+  return fallback ? [fallback] : []
+}
+
+/** Email of the campaign's creator, when we can find them (never throws). */
+async function creatorNotifyEmail(userId: string): Promise<string | null> {
+  const row = await queryOne<{ email: string }>(
+    `SELECT email FROM "User" WHERE id = $1 AND active = TRUE`,
+    [userId],
+  ).catch(() => null)
+  return row?.email ?? null
 }
 
 // ─── Loaders (DB → the mockup's pure types) ─────────────────────────────────
@@ -478,6 +510,33 @@ export async function submitSaleAction(saleId: string): Promise<SaleActionResult
   )
   await bumpRevision(saleId, sale.revision)
   await logSaleEvent(saleId, `Sent for approval by ${staff.user.name || staff.user.email}`, staff.user.id)
+
+  // ── Email alert to the owner(s): a campaign awaits their approval ──
+  // Best-effort like every other email: sendEmail never throws, so the
+  // submit can never be blocked or slowed to failure by a mail outage.
+  if (staff.role !== 'OWNER') {
+    try {
+      const recipients = await ownerNotifyEmails(staff.user.id)
+      for (const to of recipients) {
+        await notifyOwnersSaleSubmitted(
+          {
+            saleId,
+            saleName: sale.name,
+            kind: sale.kind,
+            itemCount: sale.items.length,
+            defaultPct: sale.pct,
+            startsAt: sale.startsAt,
+            endsAt: sale.endsAt,
+            submittedBy: staff.user.name || staff.user.email,
+          },
+          to,
+        )
+      }
+    } catch (e: any) {
+      console.error('[email] sale submit alert error:', e?.message)
+    }
+  }
+
   revalidatePath('/admin/sales')
   revalidatePath(`/admin/sales/${saleId}`)
   return { ok: true, issues }
@@ -519,6 +578,32 @@ export async function publishSaleAction(saleId: string): Promise<SaleActionResul
     `${wasPending ? 'Approved and ' : ''}${goLive ? 'published' : 'scheduled'} by ${staff.user.name || staff.user.email}`,
     staff.user.id,
   )
+
+  // ── Email the creator: their campaign was approved & published ──
+  if (sale.createdBy && sale.createdBy !== staff.user.id) {
+    try {
+      const creatorEmail = await creatorNotifyEmail(sale.createdBy)
+      if (creatorEmail) {
+        await notifySaleApproved(
+          {
+            saleId,
+            saleName: sale.name,
+            kind: sale.kind,
+            itemCount: sale.items.length,
+            defaultPct: sale.pct,
+            startsAt: toISO(newStartsAt),
+            endsAt: sale.endsAt,
+            liveLabel: goLive ? 'live' : 'scheduled',
+            approvedBy: staff.user.name || staff.user.email,
+          },
+          creatorEmail,
+        )
+      }
+    } catch (e: any) {
+      console.error('[email] sale approve alert error:', e?.message)
+    }
+  }
+
   refreshSale(saleId)
   return { ok: true, issues }
 }
@@ -549,6 +634,30 @@ export async function sendBackSaleAction(saleId: string, note: string): Promise<
   )
   await bumpRevision(saleId, sale.revision)
   await logSaleEvent(saleId, `Sent back by ${staff.user.name || staff.user.email}: ${note.trim()}`, staff.user.id)
+
+  // ── Email the creator: sent back to draft with the owner's note ──
+  if (sale.createdBy && sale.createdBy !== staff.user.id) {
+    try {
+      const creatorEmail = await creatorNotifyEmail(sale.createdBy)
+      if (creatorEmail) {
+        await notifySaleSentBack(
+          {
+            saleId,
+            saleName: sale.name,
+            kind: sale.kind,
+            itemCount: sale.items.length,
+            defaultPct: sale.pct,
+            note: note.trim(),
+            sentBackBy: staff.user.name || staff.user.email,
+          },
+          creatorEmail,
+        )
+      }
+    } catch (e: any) {
+      console.error('[email] sale send-back alert error:', e?.message)
+    }
+  }
+
   revalidatePath('/admin/sales')
   revalidatePath(`/admin/sales/${saleId}`)
   return { ok: true }
