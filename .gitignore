@@ -20,3 +20,17 @@ extracted/
 .env.production
 .env.development
 upload/
+
+# Local dev-session artifacts holding live credentials — NEVER commit
+# (GitHub push protection blocks pushes containing these; the auto
+# checkpoint commits must not sweep them in).
+scripts/set-worker-secrets.py
+# Local debug/diagnostic routes — not for production deploys
+src/app/api/admin-test/
+src/app/api/auth-diag/
+src/app/api/db-check/
+src/app/api/db-setup/
+src/app/api/db-test/
+src/app/api/homepage-test/
+src/app/test-import/
+src/app/test-shop/

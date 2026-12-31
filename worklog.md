@@ -410,3 +410,21 @@ Verification (live, wardrobecare.com.ng):
 Notes:
 - Local plain `next build` fails on a pre-existing admin/seo client-bundle issue (seo-editor.tsx → seo.ts → db-pg → pg in the browser bundle) — untouched by this change; the deploy pipeline builds via vite (build:vinext) which passes. Left alone deliberately.
 - Sandbox quirk: an aborted `next dev` run auto-generated an untracked src/proxy.ts (Next 16 middleware→proxy migration), which broke vite build with "Both middleware and proxy detected". Removed the artifact; build green. Do not commit src/proxy.ts.
+
+---
+
+## 2027-01-01 — /sale page: products appeared twice (client report: "in the sales page the products where duplicated")
+
+Commit 5014d1b (pushed to wadrobecare main; live on wardrobecare.com.ng).
+
+Root cause: the /sale page rendered the full HomeDealsBand (top-4 deal CARDS) directly above the complete product grid. With the current 3-item campaign, the same 3 belts appeared once in the band and once in the grid — every product twice (verified live: 6 product links, only 3 unique).
+
+Fix: the /sale hero now shows only the campaign headline + countdown chip + strip text (no product cards). Every on-sale product appears exactly once, in the grid below. The card band remains unchanged on the homepage, where it is a teaser into /sale.
+
+Deploy pipeline note (important for future sessions):
+- An environment auto-checkpoint commit (f827b76, UUID message) had swept ~27 untracked session artifacts into git history — including scripts/set-worker-secrets.py with LIVE secrets (RESEND_API_KEY re_KmVb…, PAYSTACK_SECRET_KEY sk_test…). GitHub push protection rejected the push of e3d5299 ("Push cannot contain secrets").
+- Resolution: kept f827b76 locally under branch `backup-checkpoint` (recoverable), reset --soft to e993c1f, recommitted only the sale-page fix as 5014d1b, pushed clean. The checkpoint files remain on disk as untracked.
+- Guards added to .gitignore so future checkpoints can't sweep them in: scripts/set-worker-secrets.py (credentials) + the local debug routes (api/admin-test, auth-diag, db-check, db-setup, db-test, homepage-test, test-import, test-shop) which must never be deployed.
+- Rule of thumb: if a push is rejected with "Push cannot contain secrets", check `git log --oneline --all -- <flagged path>`, drop the offending checkpoint from history (reset --soft + re-commit only intended files, keep a backup branch), never bypass with the unblock URL.
+
+Verification (live): /sale HTTP 200; banner = eyebrow + headline + "Ends Monday 11 Jan, 01:00" countdown + strip; grid = exactly 3 unique product links (was 6/3 duplicated); 3 products on sale count line correct. tsc: zero new errors; build:vinext exit 0.
