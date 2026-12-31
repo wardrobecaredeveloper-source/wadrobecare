@@ -32,8 +32,8 @@ export function TheEdit({ products, note }: TheEditProps) {
         {/* Heading */}
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-10 md:mb-12">
           <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            whileInView={{ opacity: 1, y: 0 }}
+            initial={{ opacity: 0, x: -48 }}
+            whileInView={{ opacity: 1, x: 0 }}
             viewport={{ once: true, margin: '-60px' }}
             transition={{ duration: 0.8, ease: EASE }}
           >
@@ -43,8 +43,8 @@ export function TheEdit({ products, note }: TheEditProps) {
             </h2>
           </motion.div>
           <motion.div
-            initial={{ opacity: 0, y: 16 }}
-            whileInView={{ opacity: 1, y: 0 }}
+            initial={{ opacity: 0, x: 48 }}
+            whileInView={{ opacity: 1, x: 0 }}
             viewport={{ once: true, margin: '-60px' }}
             transition={{ duration: 0.8, delay: 0.1, ease: EASE }}
             className="flex items-end gap-8"
@@ -69,10 +69,10 @@ export function TheEdit({ products, note }: TheEditProps) {
           {products.slice(0, 4).map((p, i) => (
             <motion.div
               key={p.id}
-              initial={{ opacity: 0, y: 26 }}
-              whileInView={{ opacity: 1, y: 0 }}
+              initial={{ opacity: 0, x: -80 }}
+              whileInView={{ opacity: 1, x: 0 }}
               viewport={{ once: true, margin: '-40px' }}
-              transition={{ duration: 0.7, delay: Math.min(i * 0.08, 0.3), ease: EASE }}
+              transition={{ duration: 0.85, delay: Math.min(i * 0.1, 0.4), ease: EASE }}
             >
               <ProductCard product={p} priority={i < 2} />
             </motion.div>

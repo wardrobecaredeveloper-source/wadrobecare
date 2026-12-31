@@ -44,8 +44,8 @@ export function ShopByWorld({ worlds }: { worlds: World[] }) {
         {/* Heading */}
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 mb-10 md:mb-14">
           <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            whileInView={{ opacity: 1, y: 0 }}
+            initial={{ opacity: 0, x: -48 }}
+            whileInView={{ opacity: 1, x: 0 }}
             viewport={{ once: true, margin: '-60px' }}
             transition={{ duration: 0.8, ease: EASE }}
           >
@@ -55,8 +55,8 @@ export function ShopByWorld({ worlds }: { worlds: World[] }) {
             </h2>
           </motion.div>
           <motion.div
-            initial={{ opacity: 0, y: 16 }}
-            whileInView={{ opacity: 1, y: 0 }}
+            initial={{ opacity: 0, x: 48 }}
+            whileInView={{ opacity: 1, x: 0 }}
             viewport={{ once: true, margin: '-60px' }}
             transition={{ duration: 0.8, delay: 0.1, ease: EASE }}
             className="flex items-end gap-6"
@@ -93,10 +93,10 @@ export function ShopByWorld({ worlds }: { worlds: World[] }) {
           {worlds.map((w, i) => (
             <motion.div
               key={w.slug}
-              initial={{ opacity: 0, y: 30 }}
-              whileInView={{ opacity: 1, y: 0 }}
+              initial={{ opacity: 0, x: -80 }}
+              whileInView={{ opacity: 1, x: 0 }}
               viewport={{ once: true, margin: '-40px' }}
-              transition={{ duration: 0.8, delay: Math.min(i * 0.07, 0.35), ease: EASE }}
+              transition={{ duration: 0.85, delay: Math.min(i * 0.08, 0.4), ease: EASE }}
               className="snap-start flex-shrink-0 w-[72vw] sm:w-[42vw] md:w-[31vw] lg:w-[23.4vw] max-w-[420px]"
             >
               <Link
