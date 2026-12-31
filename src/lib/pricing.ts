@@ -93,14 +93,15 @@ const CACHE_TTL_MS = 60 * 1000
  * between its own start and end. A SCHEDULED sale that has not started
  * must NOT discount anything yet, and a LIVE sale whose end has passed
  * (or that was ended early) must stop discounting immediately — no
- * background job has to flip anything. */
+ * background job has to flip anything.
+ * Unified 2026-12-31 (client video feedback): NULL start = already started,
+ * NULL end = open-ended — identical to src/lib/deals/status.ts inForce so
+ * cart/checkout, listings, PDP and the /sale page can never disagree. */
 export function cachedSaleInForce(s: CachedSale, now: Date = new Date()): boolean {
   if (s.status !== 'SCHEDULED' && s.status !== 'LIVE') return false
   if (s.endedAt && s.endedAt.getTime() <= now.getTime()) return false
-  if (!s.startsAt || s.startsAt.getTime() > now.getTime()) return false
-  if (s.kind === 'CAMPAIGN') {
-    if (!s.endsAt || s.endsAt.getTime() <= now.getTime()) return false
-  }
+  if (s.startsAt && s.startsAt.getTime() > now.getTime()) return false
+  if (s.endsAt && s.endsAt.getTime() <= now.getTime()) return false
   return true
 }
 

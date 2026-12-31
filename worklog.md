@@ -350,3 +350,27 @@ Verification results (all PASS):
 Client answer (for the admin handler):
 - Storefront category pages always showed every published product (paginated 24/page with page controls) — no 40 cap there.
 - The "40 of 99" was the campaign product picker in Sales/Deals editor: the visible list stopped at 40 rows. Now it shows "Showing X of Y" with "Show 40 more" and "Show all N" buttons; filters reset it to 40 for fast first paint.
+
+---
+Task ID: video-bugfixes-2026-12-30
+Agent: main
+Task: Client sent 3 WhatsApp walkthrough videos (2026-12-30 4:05 PM + 8:33 PM pair) — transcribed (ASR, 25s chunks) + vision contact sheets. "Review these problems and fix the errors."
+
+Issues found in the videos:
+1. (video 3, 4:05 PM) Sale reason ("Final Clearance") stated in the admin but NOT shown on the products; PDP shows ORIGINAL price instead of the slashed campaign price (Calvin Klein belt: card/sale page = ₦36,000, PDP = ₦40,000).
+2. (video 1, 8:33:33) New product: no picture in the campaign picker; after adding it, the picker said "No products match your filters" (client read this as "new products can't be found").
+3. (video 1+2) Picker: 99 products in category but only 40 reachable; most picker rows missing thumbnails. Admin "625 products but only 40" — same picker cap (videos recorded BEFORE the pickerLimit fix deployed).
+
+Root causes + fixes:
+- PRICE CLOCK DISAGREEMENT: /sale page applied NO clock check (advertised discounts for out-of-window sales), while listings/PDP/cart/checkout used a strict clock where NULL startsAt or (CAMPAIGN + NULL endsAt) killed the discount. Belt sale today: /sale says ₦36,000, /api/sale empty, PDP ₦40,000 — overcharging-inconsistency class.
+  Fix: ONE unified clock everywhere — NULL start = already started, NULL end = open-ended; real future start waits, real past end (or endedAt) stops. Changed: src/lib/deals/status.ts (inForce + effectiveStatus), src/lib/pricing.ts (cachedSaleInForce — cart/checkout), src/lib/queries.ts (attachCampaignPrices inline clock), src/app/api/sale/route.ts (SQL), src/app/sale/page.tsx (grid + deals band now clock-filtered).
+- PDP never showed campaign price even when listing cards did: displayPrice used variant price override which BEAT the campaign price; campaign math used product price not variant base. Fix in product-info.tsx: basePrice = variantPrice ?? product.price; campaignPrice = round(base × (1−pct)/50)×50 (mirrors pricing.ts currentPrice); strikethrough/base + Save% use the same base.
+- REASON ON PRODUCTS: attachCampaignPrices now stamps campaignReason (from SaleItem.reason snapshot). Shown on: PDP under price ("FINAL CLEARANCE — 10% OFF"), product cards under price, /sale rows (reasonLabel || saleName).
+- PICKER THUMBNAILS: picker catalogue + sale-items queries excluded data: URI images entirely → products whose only images are base64 showed NO thumbnail (the client's "no picture" + "most not carrying pictures"). Fix: SQL CASE rewrite to the /api/product-images/<id> proxy (same pattern as hydrateProducts). ALSO: hydrateProducts dropped WHOLE variant rows when variant.imageUrl was data: (sizes/stock vanished) — now only the image is nulled, variant data survives.
+- "No products match" UX: picker empty state now says "All N matching products are already in this sale — look for them in the list below" when the search matches already-added products.
+- The 40-cap itself was already fixed/deployed (run #160) — the videos were recorded pre-deploy.
+
+Verification:
+- Logic sanity test: 8 clock cases (live/full-window, NULL start/end legacy, future start, past end, ended early, draft) all PASS; price math 40000→36000 and 38000→34200 matches /sale + pricing.ts.
+- tsc: 85 lines, all pre-existing raw-SQL hydration noise (the 2 product-info 'tags' errors are old, line-shifted); zero new errors in changed files.
+- npm run build:vinext: Build complete, exit 0.

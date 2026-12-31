@@ -85,11 +85,30 @@ export function ProductInfo({
     : product.variants
 
   const selectedVariant = colourFilteredVariants.find((v) => v.size === selectedSize) ?? product.variants.find((v) => v.size === selectedSize)
+  // ── Campaign pricing (2026-12-31, client video feedback) ──
+  // A live campaign's slashed price must show on the PDP exactly as it does
+  // on the /sale page, and it applies to the VARIANT price when one is set —
+  // mirrors src/lib/pricing.ts currentPrice (referencePrice = sizePrice ??
+  // normalPrice, then -pct%, rounded to ₦50) so PDP, cards, cart and checkout
+  // can never disagree. The deal reason (e.g. "Final Clearance") is shown
+  // next to the price — the client wants it stated ON the product.
+  const campaignPct: number | undefined = (product as any).campaignPct
+  const campaignReason: string | undefined = (product as any).campaignReason
+  const campaignSaleName: string | undefined = (product as any).campaignSaleName
   const price = effectivePrice(product.price, product.salePrice)
   // Use variant price override if set, otherwise product price
   const effectiveVariantPrice = selectedVariant?.price ?? null
-  const displayPrice = effectiveVariantPrice !== null ? effectiveVariantPrice : price
-  const isOnSale = product.salePrice && product.salePrice < product.price
+  const basePrice = effectiveVariantPrice !== null ? effectiveVariantPrice : product.price
+  const campaignPrice = campaignPct && campaignPct > 0
+    ? Math.round((basePrice * (1 - campaignPct / 100)) / 50) * 50
+    : null
+  const displayPrice = campaignPrice ?? (effectiveVariantPrice !== null ? effectiveVariantPrice : price)
+  const isOnSale = campaignPrice !== null
+    ? campaignPrice < basePrice
+    : !!(product.salePrice && product.salePrice < product.price)
+  const savePct = campaignPct && campaignPct > 0
+    ? campaignPct
+    : (isOnSale && product.salePrice ? Math.round((1 - (product.salePrice / product.price)) * 100) : 0)
   // Respect the explicit admin-set outOfStock flag; otherwise infer from variants
   const inStock = (product.outOfStock !== true) && (!product.variants.length || product.variants.some((v) => v.stock > 0))
   const selectedInStock = (product.outOfStock !== true) && (selectedVariant ? selectedVariant.stock > 0 : inStock)
@@ -124,7 +143,7 @@ export function ProductInfo({
       name: product.name,
       slug: product.slug,
       price: displayPrice,
-      originalPrice: isOnSale ? product.price : undefined,
+      originalPrice: isOnSale ? basePrice : undefined,
       image: product.images[0]?.url ?? undefined,
       sku: selectedVariant?.sku ?? product.sku,
     })
@@ -149,7 +168,7 @@ export function ProductInfo({
       name: product.name,
       slug: product.slug,
       price: displayPrice,
-      originalPrice: isOnSale ? product.price : undefined,
+      originalPrice: isOnSale ? basePrice : undefined,
       image: product.images[0]?.url ?? undefined,
       sku: selectedVariant?.sku ?? product.sku,
     })
@@ -227,14 +246,24 @@ export function ProductInfo({
           {isOnSale && (
             <>
               <span className="text-base text-muted-foreground line-through tabular-nums">
-                {formatNGN(product.price)}
+                {formatNGN(basePrice)}
               </span>
-              <span className="text-[10px] uppercase tracking-[0.15em] bg-foreground text-background px-2 py-0.5">
-                Save {Math.round((1 - (product.salePrice! / product.price)) * 100)}%
-              </span>
+              {savePct > 0 && (
+                <span className="text-[10px] uppercase tracking-[0.15em] bg-foreground text-background px-2 py-0.5">
+                  Save {savePct}%
+                </span>
+              )}
             </>
           )}
         </div>
+        {/* Deal reason on the product — e.g. "Final Clearance — 10% off"
+            (client video 2026-12-30: the reason must be stated on the
+            product, not only on the sale page header) */}
+        {isOnSale && (campaignReason || campaignSaleName) && (
+          <p className="mt-2 text-[11px] uppercase tracking-[0.15em] text-rust">
+            {campaignReason || campaignSaleName}{savePct > 0 ? ` — ${savePct}% off` : ''}
+          </p>
+        )}
       </div>
 
       {/* Description */}

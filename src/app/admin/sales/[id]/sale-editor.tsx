@@ -247,6 +247,16 @@ export function SaleEditor({
       .filter((p) => pickerCategory === 'all' || p.categoryName === pickerCategory)
       .filter((p) => needle === '' || p.name.toLowerCase().includes(needle))
   }, [catalogue, pickerQuery, pickerCategory, addedIds])
+  /** Same filters but IGNORING what's already in the sale — used by the
+   * empty state so searching for a product you already added says
+   * "already in this sale" instead of a bare "no match" (the client read
+   * that as "new products can't be found"). */
+  const pickerMatchesIncludingAdded = useMemo(() => {
+    const needle = pickerQuery.trim().toLowerCase()
+    return catalogue
+      .filter((p) => pickerCategory === 'all' || p.categoryName === pickerCategory)
+      .filter((p) => needle === '' || p.name.toLowerCase().includes(needle))
+  }, [catalogue, pickerQuery, pickerCategory])
   const pickerResults = useMemo(() => pickerMatches.slice(0, pickerLimit), [pickerMatches, pickerLimit])
 
   /** Bulk add every product currently matching the picker filters — e.g.
@@ -698,7 +708,9 @@ export function SaleEditor({
                     <p className="text-sm text-muted-foreground p-4 text-center">
                       {pickerQuery.trim() === '' && pickerCategory === 'all'
                         ? 'No more products to add.'
-                        : 'No products match your filters.'}
+                        : pickerMatchesIncludingAdded.length > 0
+                          ? `All ${pickerMatchesIncludingAdded.length} matching product${pickerMatchesIncludingAdded.length === 1 ? '' : 's'} ${pickerMatchesIncludingAdded.length === 1 ? 'is' : 'are'} already in this sale — look for them in the list below.`
+                          : 'No products match your filters.'}
                     </p>
                   ) : (
                     pickerResults.map((p) => (

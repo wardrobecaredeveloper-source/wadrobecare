@@ -74,10 +74,13 @@ export default async function SaleDetailPage({ params }: { params: Params }) {
             FROM "ProductVariant" pv WHERE pv."productId" = p.id
           ) vrng ON true
           LEFT JOIN LATERAL (
-            SELECT pi.url AS "firstImageUrl"
+            -- data: URI rows are rewritten to the /api/product-images/<id>
+            -- proxy (2026-12-31: products with only base64-stored images
+            -- previously showed NO thumbnail in the sale items list —
+            -- same fix as the picker catalogue below)
+            SELECT CASE WHEN pi.url LIKE 'data:%' THEN '/api/product-images/' || pi.id ELSE pi.url END AS "firstImageUrl"
             FROM "ProductImage" pi
             WHERE pi."productId" = p.id
-              AND pi.url NOT LIKE 'data:%'
             ORDER BY pi.position ASC
             LIMIT 1
           ) img ON true
@@ -131,10 +134,14 @@ export default async function SaleDetailPage({ params }: { params: Params }) {
       FROM "ProductVariant" pv WHERE pv."productId" = p.id
     ) vrng ON true
     LEFT JOIN LATERAL (
-      SELECT pi.url
+      -- 2026-12-31 fix (client video): most picker rows showed no picture
+      -- because their images are stored as base64 data: URIs, which the old
+      -- query filtered out entirely. Rewrite them to the image proxy route
+      -- instead — every product row now carries a real thumbnail URL and
+      -- the base64 blobs never ride along in the page payload.
+      SELECT CASE WHEN pi.url LIKE 'data:%' THEN '/api/product-images/' || pi.id ELSE pi.url END AS url
       FROM "ProductImage" pi
       WHERE pi."productId" = p.id
-        AND pi.url NOT LIKE 'data:%'
       ORDER BY pi.position ASC
       LIMIT 1
     ) img ON true

@@ -24,6 +24,7 @@ type ProductCardProps = {
     outOfStock?: boolean
     campaignPct?: number
     campaignSaleName?: string
+    campaignReason?: string | null
   }
   className?: string
   priority?: boolean
@@ -200,6 +201,13 @@ export function ProductCard({ product, className, priority, showQuickAdd = true 
               </span>
             )}
           </div>
+          {/* Deal reason on the card (client video 2026-12-30: "state the
+              reason on the products") — e.g. "Final Clearance" under the price */}
+          {product.salePrice && product.salePrice < product.price && product.campaignReason && (
+            <p className="text-[10px] uppercase tracking-[0.15em] text-rust mt-1">
+              {product.campaignReason}
+            </p>
+          )}
 
           {/* Size chips — visible on the card so users can see availability before clicking in */}
           {(() => {

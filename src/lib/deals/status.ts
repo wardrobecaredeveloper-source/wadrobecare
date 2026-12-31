@@ -2,21 +2,27 @@ import { Sale, SaleStatus } from './types';
 
 const t = (s: string | null) => (s ? new Date(s).getTime() : null);
 
-/** True while the sale's prices apply. Needs no background job: it only compares the clock with the sale's own times. */
+/** True while the sale's prices apply. Needs no background job: it only compares the clock with the sale's own times.
+ * Unified clock (2026-12-31, per client video feedback): a missing start means
+ * "already started" and a missing end means "open-ended" — legacy rows that
+ * were published without dates discount everywhere consistently instead of
+ * only on the /sale page. An actual future start still waits, and an actual
+ * past end (or endedAt) still stops, on EVERY surface (listings, PDP, cart,
+ * checkout, /sale page) — one price everywhere. */
 export function inForce(sale: Sale, now: Date): boolean {
   if (sale.status !== 'SCHEDULED' && sale.status !== 'LIVE') return false;
   if (sale.endedAt && t(sale.endedAt)! <= now.getTime()) return false;
-  const start = t(sale.startsAt); if (start === null || start > now.getTime()) return false;
-  if (sale.kind === 'CAMPAIGN') { const end = t(sale.endsAt); if (end === null || end <= now.getTime()) return false; }
+  const start = t(sale.startsAt); if (start !== null && start > now.getTime()) return false;
+  const end = t(sale.endsAt); if (end !== null && end <= now.getTime()) return false;
   return true;
 }
 export function effectiveStatus(sale: Sale, now: Date): SaleStatus {
   if (sale.status === 'DRAFT' || sale.status === 'PENDING') return sale.status;
   if (sale.endedAt && t(sale.endedAt)! <= now.getTime()) return 'ENDED';
-  if (sale.kind === 'CAMPAIGN' && sale.endsAt && t(sale.endsAt)! <= now.getTime()) return 'ENDED';
+  if (sale.endsAt && t(sale.endsAt)! <= now.getTime()) return 'ENDED';
   if (sale.status === 'ENDED') return 'ENDED';
   const start = t(sale.startsAt);
-  return start !== null && start <= now.getTime() ? 'LIVE' : 'SCHEDULED';
+  return start === null || start <= now.getTime() ? 'LIVE' : 'SCHEDULED';
 }
 const FAR = Number.MAX_SAFE_INTEGER;
 const span = (s: Sale): [number, number] => [t(s.startsAt) ?? FAR, s.kind === 'CLEARANCE' || !s.endsAt ? FAR : t(s.endsAt)!];

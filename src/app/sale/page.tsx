@@ -7,6 +7,7 @@ import { Badge } from '@/components/ui/badge'
 import { HomeDealsBand } from '@/components/home/home-deals-band'
 import { pickHomeDeals } from '@/lib/deals/home'
 import { DEFAULT_SETTINGS, type Sale, type SaleProduct, type Reason, type SaleItem } from '@/lib/deals/types'
+import { inForce } from '@/lib/deals/status'
 
 export const dynamic = 'force-dynamic'
 
@@ -114,19 +115,32 @@ export default async function SalePage() {
     }
   })
 
-  const deals = pickHomeDeals(sales, saleProducts, reasons, new Date(), DEFAULT_SETTINGS)
+  // Unified clock (2026-12-31, client video feedback): the /sale page used to
+  // show discounted prices for EVERY LIVE/SCHEDULED sale with no date check —
+  // so an ended or not-yet-started sale advertised prices that the product
+  // pages, cards and checkout (which all follow the clock) did NOT honour.
+  // Filter to in-force sales so every surface shows the same price.
+  const now = new Date()
+  const inForceSales = sales.filter((s) => inForce(s, now))
+  const inForceIds = new Set(inForceSales.map((s) => s.id))
+  const inForceRows = salesRows.filter((r) => inForceIds.has(r.id))
 
-  // 4. Build a flat list of (product, sale, pct) rows for the full grid
+  const deals = pickHomeDeals(inForceSales, saleProducts, reasons, now, DEFAULT_SETTINGS)
+
+  // 4. Build a flat list of (product, sale, pct) rows for the full grid —
+  // only from in-force sales (same clock as every other surface)
   const rows = products.map((p) => {
     let pct = 0
     let saleName = ''
     let saleId = ''
-    for (const s of salesRows) {
+    let reasonLabel = ''
+    for (const s of inForceRows) {
       const it = (s.items || []).find((i: any) => i.productId === p.id)
       if (it) {
         pct = num(it.pct) || num(s.defaultPct)
         saleName = s.name
         saleId = s.id
+        reasonLabel = reasons.find((r) => r.id === it.reasonId)?.label ?? ''
         break
       }
     }
@@ -137,7 +151,7 @@ export default async function SalePage() {
     return {
       id: p.id, name: p.name, slug: p.slug,
       categoryName: p.categoryName, categorySlug: p.categorySlug,
-      original, saleP, pct, saleName, saleId,
+      original, saleP, pct, saleName, saleId, reasonLabel,
       firstImg: imgs[0]?.url ?? null, firstAlt: imgs[0]?.altText ?? p.name,
     }
   }).filter(Boolean) as any[]
@@ -213,7 +227,7 @@ export default async function SalePage() {
                   </h3>
                   <div className="flex items-center gap-2 mb-1">
                     <Badge variant="destructive" className="text-[10px]">-{p.pct}%</Badge>
-                    <span className="text-[11px] text-muted-foreground">{p.saleName}</span>
+                    <span className="text-[11px] text-muted-foreground">{p.reasonLabel || p.saleName}</span>
                   </div>
                   <div className="flex items-baseline gap-2">
                     <span className="font-display text-lg text-foreground">{formatNGN(p.saleP)}</span>

@@ -192,13 +192,17 @@ async function attachProductRelations(products: Record<string, any>[]): Promise<
     })
   }
 
-  // Fetch variants (all products at once). Variant imageUrl with a data:
-  // URI is skipped for the same egress reason as product images above.
+  // Fetch variants (all products at once). A variant imageUrl stored as a
+  // data: URI used to drop the WHOLE ROW (sizes/stock/price vanished with
+  // it — a product whose variants all had data: images showed no sizes at
+  // all). Keep the row and null only the image: the blob never leaves the
+  // DB, the variant data survives (2026-12-31 fix).
   const variantRows = await query(
     `SELECT id, "productId", size, color, sku, price, stock, "reservedStock",
-            "lowStockThreshold", "weightKg", "imageUrl", "createdAt", "updatedAt"
-     FROM "ProductVariant" WHERE "productId" = ANY($1::text[])
-       AND ("imageUrl" IS NULL OR "imageUrl" NOT LIKE 'data:%')`,
+            "lowStockThreshold", "weightKg",
+            CASE WHEN "imageUrl" LIKE 'data:%' THEN NULL ELSE "imageUrl" END AS "imageUrl",
+            "createdAt", "updatedAt"
+     FROM "ProductVariant" WHERE "productId" = ANY($1::text[])`,
     [productIds],
   )
   const variantsByProduct: Record<string, any[]> = {}
@@ -603,7 +607,7 @@ async function attachCampaignPrices(products: any[]) {
     const salesRows = await cached('campaign:active-pricing', 30_000, () => query<any>(`
       SELECT s.id AS "saleId", s.name AS "saleName", s."defaultPct", s.status, s."startsAt", s."endsAt", s."endedAt", s.kind,
              COALESCE((
-               SELECT json_agg(json_build_object('productId', si."productId", 'pct', si.pct))
+               SELECT json_agg(json_build_object('productId', si."productId", 'pct', si.pct, 'reason', si.reason))
                FROM "SaleItem" si WHERE si."saleId" = s.id
              ), '[]') AS items
       FROM "Sale" s
@@ -616,14 +620,16 @@ async function attachCampaignPrices(products: any[]) {
     // LIVE sale whose end has passed / that was ended early, must NOT
     // discount anything. No background job flips statuses — the clock
     // decides on every render.
+    // Unified 2026-12-31: NULL start = already started, NULL end =
+    // open-ended — IDENTICAL to src/lib/deals/status.ts inForce and
+    // src/lib/pricing.ts cachedSaleInForce so every surface (listing,
+    // PDP, cart, checkout, /sale page) shows the same price.
     const now = Date.now()
     const inForce = (s: any): boolean => {
       if (s.status !== 'LIVE' && s.status !== 'SCHEDULED') return false
       if (s.endedAt && new Date(s.endedAt).getTime() <= now) return false
-      if (!s.startsAt || new Date(s.startsAt).getTime() > now) return false
-      if (s.kind === 'CAMPAIGN') {
-        if (!s.endsAt || new Date(s.endsAt).getTime() <= now) return false
-      }
+      if (s.startsAt && new Date(s.startsAt).getTime() > now) return false
+      if (s.endsAt && new Date(s.endsAt).getTime() <= now) return false
       return true
     }
     // Timed sales ending soonest first, then clearance — the customer sees
@@ -640,13 +646,14 @@ async function attachCampaignPrices(products: any[]) {
         return aE - bE
       })
 
-    const productIdToPct = new Map<string, { pct: number; saleName: string }>()
+    const productIdToPct = new Map<string, { pct: number; saleName: string; reason: string | null }>()
     for (const s of orderedSales) {
       for (const it of (s.items || [])) {
         if (!productIdToPct.has(it.productId)) {
           productIdToPct.set(it.productId, {
             pct: Number(it.pct) || Number(s.defaultPct) || 0,
             saleName: s.saleName,
+            reason: it.reason ?? null,
           })
         }
       }
@@ -666,6 +673,9 @@ async function attachCampaignPrices(products: any[]) {
       p.salePrice = salePrice
       p.campaignPct = match.pct
       p.campaignSaleName = match.saleName
+      // Deal reason (e.g. "Final Clearance") — the client wants it stated
+      // ON the product, not just on the sale page header.
+      p.campaignReason = match.reason || undefined
     }
   } catch (e: any) {
     // Non-fatal: if the sales query fails, products fall back to manual salePrice

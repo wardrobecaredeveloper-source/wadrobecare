@@ -26,7 +26,7 @@ export async function GET() {
             ), '[]') AS items
      FROM "Sale" s
      WHERE s.status IN ('LIVE', 'SCHEDULED')
-       AND s."startsAt" <= $1
+       AND (s."startsAt" IS NULL OR s."startsAt" <= $1)
        AND (s."endsAt" IS NULL OR s."endsAt" >= $1)`,
     [now],
   )
