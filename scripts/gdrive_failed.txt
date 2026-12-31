@@ -1,0 +1,2 @@
+images/photo-1624206112918-f2f7f2c5b3e7.jpg	got HTML (probably confirm page)
+download-page.html	got HTML (probably confirm page)
