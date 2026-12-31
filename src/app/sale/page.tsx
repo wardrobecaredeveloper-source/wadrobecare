@@ -4,7 +4,7 @@ import { Footer } from '@/components/layout/footer'
 import { query, num } from '@/lib/db-pg'
 import { formatNGN } from '@/lib/format'
 import { Badge } from '@/components/ui/badge'
-import { HomeDealsBand } from '@/components/home/home-deals-band'
+import { Countdown } from '@/components/home/countdown'
 import { pickHomeDeals } from '@/lib/deals/home'
 import { DEFAULT_SETTINGS, type Sale, type SaleProduct, type Reason, type SaleItem } from '@/lib/deals/types'
 import { inForce } from '@/lib/deals/status'
@@ -168,17 +168,30 @@ export default async function SalePage() {
           </p>
         </header>
 
-        {/* Hero band: top 4 deals with countdown + headline */}
+        {/* Hero: campaign headline + countdown ONLY — no product cards here.
+            The cards used to repeat the first 4 grid products (client report:
+            "products duplicated on the sales page"). Every product now
+            appears exactly once, in the grid below. */}
         {deals.show && (
-          <div className="mb-10">
-            <HomeDealsBand
-              deals={deals}
-              serverNow={new Date().toISOString()}
-              hrefFor={(productId: string) => {
-                const p = products.find((r) => r.id === productId)
-                return p?.slug ? `/product/${p.slug}` : '/shop'
-              }}
-            />
+          <div className="border-y border-border bg-secondary/40 -mx-4 sm:-mx-6 lg:-mx-8 px-4 sm:px-6 lg:px-8 mb-10">
+            <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 py-8 md:py-10">
+              <div>
+                <p className="eyebrow text-rust mb-3">
+                  {deals.kind === 'CLEARANCE' ? 'Sale & Clearance' : 'Sale'}
+                </p>
+                <h2 className="font-display text-3xl md:text-4xl leading-[1.05] tracking-[-0.015em] text-balance">
+                  {deals.headline || 'On Sale Now'}
+                </h2>
+                {deals.showCountdown && deals.endsAt && (
+                  <Countdown endsAt={deals.endsAt} serverNow={new Date().toISOString()} settings={DEFAULT_SETTINGS} />
+                )}
+              </div>
+              {deals.strip && (
+                <p className="text-sm text-foreground/55 max-w-xs leading-relaxed md:text-right">
+                  {deals.strip}
+                </p>
+              )}
+            </div>
           </div>
         )}
 
