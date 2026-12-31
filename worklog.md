@@ -374,3 +374,10 @@ Verification:
 - Logic sanity test: 8 clock cases (live/full-window, NULL start/end legacy, future start, past end, ended early, draft) all PASS; price math 40000→36000 and 38000→34200 matches /sale + pricing.ts.
 - tsc: 85 lines, all pre-existing raw-SQL hydration noise (the 2 product-info 'tags' errors are old, line-shifted); zero new errors in changed files.
 - npm run build:vinext: Build complete, exit 0.
+
+DEPLOY + LIVE VERIFICATION (run #162, head 42d6777, success):
+- /sale page: 0 product links (the 3 belts' sale is out of its date window — its end passed after the client recorded video 3). Previously it showed ₦36,000 for an ended sale — the exact inconsistency the client reported.
+- /api/sale: 0 products — agrees.
+- Belt PDP: ₦40,000 everywhere, JSON-LD 40000 — agrees. When the client's owner approves/re-arms a sale inside its window, the PDP now shows the slashed price + reason + Save badge (logic sanity-tested: 40000→36000, variant 38000→34200).
+- Image proxy route live (400/404 guards OK). Belt uses http URLs; data:-image products (new uploads) now get proxy thumbnails in the picker + sale-items lists.
+- Client note: the video-3 belt campaign ENDED — prices stopped because its end date passed (per their own mockup clock rule). Owner can Extend it or start a new campaign; prices will then show on cards + PDP + cart + checkout consistently.
