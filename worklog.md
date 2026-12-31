@@ -332,3 +332,21 @@ Fix (sale-editor.tsx, +26/-3):
 Verification: tsc --noEmit --skipLibCheck = 99 lines, all pre-existing, none in sale-editor; npm run build:vinext = Build complete.
 
 Deploy: committed 0fee164 and pushed to wadrobecare main. Run 159 (emails, queued ~45 min without a runner) was CANCELLED to clear the workflow concurrency group — run 160 (head 0fee164) contains BOTH commits (approval emails + picker fix). Run 160 queued ~15 min and counting due to GitHub runner congestion (repo is public, Actions is free — not billing). If it expires, re-dispatch from the Actions tab (workflow_dispatch is enabled).
+
+---
+Task ID: 40-cap-verification
+Agent: main
+Task: "Review these problems and fix the errors" — full audit of the client's 40-product cap complaint and deployment state.
+
+Verification results (all PASS):
+- Deploy: Actions run #160 (id 52836391755) status=completed, conclusion=success, head=0fee164. Both commits live: c94f94a (campaign approval email notifications) + 0fee164 (picker 40-cap fix). #159 (0c2bab2) was cancelled intentionally to unblock the concurrency group — superseded by #160.
+- Live proof: content-hashed client chunk CFwfAmzf.js served HTTP 200 from https://www.wardrobecare.com.ng/_next/static/chunks/CFwfAmzf.js contains "Show 40 more" and "Show all" — the picker fix is definitively in production.
+- Storefront audit: /shop?category=clothing paginates 15 pages correctly (610 items total, PAGE_SIZE=24). getProductsPage is COUNT(*)-based with page clamping; no truncation anywhere.
+- Admin catalogue query (sales/[id]/page.tsx) has NO LIMIT — the picker's "Show all N" truly reaches every product (all 99 collar shirts).
+- Grep audit of src/ for any slice(0,40)/take(40)/cap constants: only the intentional pickerLimit (initial 40, grows via buttons) remains; nothing else caps at 40.
+- tsc --noEmit --skipLibCheck: 83 error lines, all pre-existing type-inference noise from raw-SQL hydration patterns (scripts/*.ts, page.tsx, shop/page.tsx Record<string,any> assignments) — zero in changed files, down from the 99 baseline.
+- npm run build:vinext: Build complete, exit 0.
+
+Client answer (for the admin handler):
+- Storefront category pages always showed every published product (paginated 24/page with page controls) — no 40 cap there.
+- The "40 of 99" was the campaign product picker in Sales/Deals editor: the visible list stopped at 40 rows. Now it shows "Showing X of Y" with "Show 40 more" and "Show all N" buttons; filters reset it to 40 for fast first paint.
