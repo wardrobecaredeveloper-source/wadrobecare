@@ -428,3 +428,20 @@ Deploy pipeline note (important for future sessions):
 - Rule of thumb: if a push is rejected with "Push cannot contain secrets", check `git log --oneline --all -- <flagged path>`, drop the offending checkpoint from history (reset --soft + re-commit only intended files, keep a backup branch), never bypass with the unblock URL.
 
 Verification (live): /sale HTTP 200; banner = eyebrow + headline + "Ends Monday 11 Jan, 01:00" countdown + strip; grid = exactly 3 unique product links (was 6/3 duplicated); 3 products on sale count line correct. tsc: zero new errors; build:vinext exit 0.
+
+---
+
+## 2027-01-01 — Homepage: Shop by World + The Edit slide in automatically on scroll
+
+Commit 9f2eed0 (pushed to wadrobecare main; live on wardrobecare.com.ng).
+
+Client request: "if a user scrolls and reaches The shop by world and the edits section of the homepage it automatically slides."
+
+Change: both sections previously had a subtle fade-and-rise (y: 20-30px) reveal; now they SLIDE:
+- shop-by-world.tsx: heading slides (left block from x:-48, right block from x:+48); each world card slides in horizontally x:-80 -> 0 with staggered cascade (i * 0.08, capped 0.4), same editorial easing (0.16, 1, 0.3, 1).
+- the-edit.tsx: same treatment (cards x:-80 -> 0, stagger i * 0.1 capped 0.4; headings slide from both sides).
+- whileInView once:true with -40/-60px margins kept — triggers exactly when the user scrolls and reaches the sections.
+
+Verification (live homepage HTML): 9 card slide-in initial styles (translateX(-80px): 5 world cards + 4 Edit cards) + 2+2 heading slides (translateX(±48px)); old translateY(26/30px) reveals gone from both sections. tsc zero new errors; build:vinext exit 0.
+
+Note: if the client later wants the rails to CONTINUOUSLY auto-scroll (marquee-style) rather than slide-in on reveal, that's a different feature — would need fetching >4 products for The Edit and careful handling of snap-mandatory; flag it before building.
