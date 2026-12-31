@@ -381,3 +381,32 @@ DEPLOY + LIVE VERIFICATION (run #162, head 42d6777, success):
 - Belt PDP: ₦40,000 everywhere, JSON-LD 40000 — agrees. When the client's owner approves/re-arms a sale inside its window, the PDP now shows the slashed price + reason + Save badge (logic sanity-tested: 40000→36000, variant 38000→34200).
 - Image proxy route live (400/404 guards OK). Belt uses http URLs; data:-image products (new uploads) now get proxy thumbnails in the picker + sale-items lists.
 - Client note: the video-3 belt campaign ENDED — prices stopped because its end date passed (per their own mockup clock rule). Owner can Extend it or start a new campaign; prices will then show on cards + PDP + cart + checkout consistently.
+
+---
+
+## 2027-01-01 — Homepage sale band had NO design (client report: "the banner in the home page has no designs, the sales banner")
+
+Commit b586d7e (pushed to wadrobecare main; live on wardrobecare.com.ng).
+
+Report: the sales banner on the homepage appeared completely unstyled — raw text, no design.
+
+Root cause (two defects):
+1. HomeDealsBand rendered with .dl / .dl-head / .dl-row / .dl-card / .dl-badge / .dl-pct / .dl-why / .dl-name / .dl-price / .dl-foot / .btn classes — NONE of which exist in any stylesheet (globals.css or elsewhere). The component was written against mockup CSS that never shipped, so the band rendered as unstyled markup.
+2. The countdown chip used .wc-end / .wc-soon — equally undefined.
+3. The sale cards had NO product photos: home-sale.tsx fetched ProductImage URLs in SQL (including the data:-URL → /api/product-images/<id> proxy rewrite) but never mapped them into HomeCard, so even styled cards would be text-only.
+
+Fix:
+- home-deals-band.tsx rewritten in the site's monochrome editorial system (same rhythm as "The Edit"): container-editorial, rust eyebrow, font-display serif headline, strip text right, 4-up card grid (2-up mobile), aspect-[4/5] photos with img-editorial filter + hover zoom, "Sale −X%" foreground badge, rust "Only N left" chip, rust reason label, name, ₦now + struck ₦was price row, uppercase "Shop all sale (N items) →" footer link.
+- SaleProduct + HomeCard now carry image/imageAlt; home-sale.tsx maps the first ProductImage (proxy-rewritten) into the card.
+- Countdown chip styled inline (border chip; URGENT mode = rust).
+- Headline falls back to "On Sale Now" so an empty headline can't render a blank title.
+
+Verification (live, wardrobecare.com.ng):
+- Band renders fully styled: section bg-background border-y, eyebrow "Sale", headline "Enjoy the season with WardrobeCare! Get 10% OFF", countdown "Ends Monday 11 Jan, 01:00", strip right.
+- 3 cards: belt photos from /products/*.jpg, "Sale −10%" badges, "Final Clearance" reasons, ₦36,000/₦40,000 with ₦40,000 struck, correct /product/ links.
+- Footer "Shop all sale (3 items)" + arrow.
+- tsc: zero new errors in changed files. build:vinext: exit 0 / "Build complete".
+
+Notes:
+- Local plain `next build` fails on a pre-existing admin/seo client-bundle issue (seo-editor.tsx → seo.ts → db-pg → pg in the browser bundle) — untouched by this change; the deploy pipeline builds via vite (build:vinext) which passes. Left alone deliberately.
+- Sandbox quirk: an aborted `next dev` run auto-generated an untracked src/proxy.ts (Next 16 middleware→proxy migration), which broke vite build with "Both middleware and proxy detected". Removed the artifact; build green. Do not commit src/proxy.ts.
