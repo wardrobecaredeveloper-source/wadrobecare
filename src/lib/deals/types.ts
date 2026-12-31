@@ -28,6 +28,8 @@ export interface SaleProduct {
   sizes: string[];                 // display order, same order as the price ranges
   priceLow: Money; priceHigh: Money; ranges: PriceRange[];
   stock: number; weightG: number | null;
+  image?: string | null;           // first product image (home band card)
+  imageAlt?: string | null;
 }
 export interface DealSettings {
   roundTo: number;            // 50

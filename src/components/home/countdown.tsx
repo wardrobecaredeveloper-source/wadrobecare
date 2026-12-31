@@ -10,5 +10,16 @@ export function Countdown({ endsAt, serverNow, settings }: { endsAt: string; ser
   useEffect(() => { const t = setInterval(() => setNow(new Date(Date.now() + offset)), 1000); return () => clearInterval(t); }, [offset]);
   const v = countdownView(endsAt, now, settings);
   if (v.mode === 'NONE') return null;
-  return <span className={'wc-end' + (v.mode === 'URGENT' ? ' wc-soon' : '')} role="timer" aria-live="off">{v.mode === 'DATE' ? 'Ends ' + v.text : 'Ends in ' + v.text}</span>;
+  return (
+    <span
+      className={
+        'inline-flex items-center mt-5 border px-3 py-1 text-[10px] uppercase tracking-[0.18em] tabular-nums ' +
+        (v.mode === 'URGENT' ? 'border-rust text-rust' : 'border-border text-foreground/70')
+      }
+      role="timer"
+      aria-live="off"
+    >
+      {v.mode === 'DATE' ? 'Ends ' + v.text : 'Ends in ' + v.text}
+    </span>
+  );
 }

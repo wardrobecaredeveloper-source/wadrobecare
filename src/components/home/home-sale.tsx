@@ -76,6 +76,7 @@ export async function HomeSaleSection() {
   // 4. Map DB products to developer's SaleProduct type
   const products: SaleProduct[] = productsRows.map((p) => {
     const variants = Array.isArray(p.variants) ? p.variants : []
+    const firstImage = Array.isArray(p.images) ? p.images[0] : undefined
     const priceLow = variants.length > 0
       ? Math.min(...variants.map((v: any) => num(v.price) || num(p.price)))
       : num(p.price)
@@ -99,6 +100,8 @@ export async function HomeSaleSection() {
         : [{ fromSize: 'One Size', toSize: 'One Size', price: num(p.price) }],
       stock: totalStock,
       weightG: p.weightKg ? num(p.weightKg) * 1000 : null,
+      image: firstImage?.url ?? null,
+      imageAlt: firstImage?.altText ?? p.name,
     }
   })
 

@@ -2,7 +2,7 @@ import { DealSettings, Reason, Sale, SaleProduct } from './types';
 import { itemPct, salePrice } from './pricing';
 import { inForce } from './status';
 
-export interface HomeCard { productId: string; name: string; category: string; was: number; now: number; percent: number; reasonLabel: string; flaw: boolean; low: number | null; fromPrice: boolean }
+export interface HomeCard { productId: string; name: string; category: string; was: number; now: number; percent: number; reasonLabel: string; flaw: boolean; low: number | null; fromPrice: boolean; image?: string | null; imageAlt?: string | null }
 export interface HomeDeals {
   show: boolean; hiddenReason?: 'NO_SALE' | 'FEW_ITEMS';
   saleId?: string; kind?: Sale['kind']; headline?: string; strip?: string; announcement?: string;
@@ -27,7 +27,7 @@ export function pickHomeDeals(sales: Sale[], products: SaleProduct[], reasons: R
     if (p.stock <= 0) { skipped.push({ productId: p.id, why: 'SOLD_OUT' }); continue; }
     if (r?.type === 'FLAW' && !sale.allowFlawOnHome) { skipped.push({ productId: p.id, why: 'FLAW_OFF_HOME' }); continue; }
     const pct = itemPct(sale, it), now$ = salePrice(p.priceLow, pct, s.roundTo);
-    pool.push({ productId: p.id, name: p.name, category: p.category, was: p.priceLow, now: now$, percent: Math.round((1 - now$ / p.priceLow) * 100), reasonLabel: r?.label ?? '', flaw: r?.type === 'FLAW', low: p.stock <= 3 ? p.stock : null, fromPrice: p.priceLow !== p.priceHigh, pin: sale.pins.includes(p.id) });
+    pool.push({ productId: p.id, name: p.name, category: p.category, was: p.priceLow, now: now$, percent: Math.round((1 - now$ / p.priceLow) * 100), reasonLabel: r?.label ?? '', flaw: r?.type === 'FLAW', low: p.stock <= 3 ? p.stock : null, fromPrice: p.priceLow !== p.priceHigh, image: p.image ?? null, imageAlt: p.imageAlt ?? null, pin: sale.pins.includes(p.id) });
   }
   pool.sort((a, b) => Number(b.pin) - Number(a.pin) || b.percent - a.percent || a.productId.localeCompare(b.productId));
   const cards = pool.slice(0, s.homeMaxCards).map(({ pin, ...c }) => c);
