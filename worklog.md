@@ -445,3 +445,21 @@ Change: both sections previously had a subtle fade-and-rise (y: 20-30px) reveal;
 Verification (live homepage HTML): 9 card slide-in initial styles (translateX(-80px): 5 world cards + 4 Edit cards) + 2+2 heading slides (translateX(±48px)); old translateY(26/30px) reveals gone from both sections. tsc zero new errors; build:vinext exit 0.
 
 Note: if the client later wants the rails to CONTINUOUSLY auto-scroll (marquee-style) rather than slide-in on reveal, that's a different feature — would need fetching >4 products for The Edit and careful handling of snap-mandatory; flag it before building.
+
+---
+
+## 2027-01-01 — Email order notifications: full lifecycle + diagnostics (client: "work on the websites email order notification")
+
+Commit 97fad12 (Actions run 53158666158, head 97fad12, SUCCESS — live on wardrobecare.com.ng).
+
+What already existed (verified by code read): confirmation + owner alert on order creation (store.ts), payment receipt from the Paystack webhook AND the verify page (both idempotent via payment.verified), tracking email when a tracking NUMBER was added (admin.ts adminUpdateOrderTracking), refund confirmation. The set-worker-secrets.py script (recovered on backup-checkpoint branch) shows the intended Worker secrets: RESEND_API_KEY, EMAIL_FROM 'codes@wardrobecare.com.ng', EMAIL_PROVIDER=resend — but there is no record it was ever run, and local DB credentials no longer work, so production email config was UNVERIFIABLE. That drove the diagnostics work below.
+
+Gaps fixed:
+1. STATUS CHANGES WENT SILENT: adminUpdateOrderStatus wrote history + audit but sent NO email — an order marked Shipped/Delivered/Cancelled without a tracking number never told the customer. NEW sendOrderStatusUpdate template (branded, per-status copy: Processing/Packed/Ready for dispatch/SHIPPED/OUT_FOR_DELIVERY/DELIVERED/CANCELLED, note + tracking block + items + track button). Wired into adminUpdateOrderStatus; skips unchanged status, PENDING/PAID (covered by confirmation/receipt), REFUNDED/PARTIALLY_REFUNDED (refund email covers). Both admin surfaces (order console + detail dialog) call this action.
+2. BANK_TRANSFER pay note: the confirmation email told transfer customers to "complete your payment via the secure Paystack checkout" — now instructs them to use the invoice bank details.
+3. EMAIL LINK DOMAIN: sendEmail() now primes the link base URL from the request host header (x-forwarded-host/proto), so buttons follow the domain the customer shops on (wardrobecare.com.ng) even though the Worker's NEXTAUTH_URL secret points at the workers.dev staging URL.
+4. DIAGNOSTICS + TEST SEND (new): emailDiagnostics() (read-only: provider, runtime, resend key present, from address, gmail fallback, alert recipients, link base — never secret values) + sendTestEmail(). New server actions adminEmailDiagnostics/adminSendTestEmail (settings.manage-gated, audited). Settings page gains an "Email & Order Notifications — Status" card with live rows and a "Send test email" field/button — the owner can now prove end-to-end delivery and see the exact failure reason (e.g. resend-403) without waiting for a real order.
+
+Verification: tsc zero new errors (baseline noise unchanged); vite build exit 0; Actions run for 97fad12 SUCCESS; stealth admin login page serves 200 (fresh deploy). Admin-session cookies here are expired, so the OWNER should open Admin → Settings → "Email & Order Notifications — Status" and press "Send test email" to their own inbox; if it fails, the card shows the reason (most likely candidate: RESEND_API_KEY/EMAIL_FROM not set on the Worker — fix is a wrangler secret put, values are on the backup-checkpoint branch's scripts/set-worker-secrets.py).
+
+Local note: .env now points at a SQLite file (db/custom.db) and the Supabase pooler password from start-dev.sh no longer authenticates — no direct DB access from this sandbox this session.
