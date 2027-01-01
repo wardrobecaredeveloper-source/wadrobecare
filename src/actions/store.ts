@@ -18,6 +18,7 @@ import { rateLimit, clientIpFromHeaders } from '@/lib/rate-limit'
 import {
   sendOrderConfirmation,
   sendPaymentReceipt,
+  sendOrderStatusUpdate,
   notifyAdminNewOrder,
   notifyAdminServiceEnquiry,
   type EmailOrder,
@@ -930,6 +931,70 @@ export async function adminUpdateOrderStatus(orderId: string, status: any, note?
 
     // Insert status history
     await query(`INSERT INTO "OrderStatusHistory" (id, "orderId", status, note, "createdAt") VALUES ($1, $2, $3, $4, NOW())`, [crypto.randomUUID(), orderId, status, note ?? null])
+
+    // ── Customer status-change email ──
+    // Every meaningful transition now notifies the customer (the old flow
+    // only emailed when a tracking NUMBER was added, so orders marked
+    // "Shipped"/"Delivered"/"Cancelled" without one went silent).
+    // Refund statuses are covered by the dedicated refund email instead.
+    // Best-effort — never blocks the status update.
+    if (before.status !== status && !['REFUNDED', 'PARTIALLY_REFUNDED', 'PENDING', 'PAID'].includes(status)) {
+      try {
+        const fullOrder = await queryOne<any>(
+          `SELECT "orderNumber", "customerName", email, phone, state, city, address,
+                  subtotal, "deliveryFee", discount, total, "paymentMethod", carrier,
+                  "trackingNumber" AS "orderTracking"
+           FROM "Order" WHERE id = $1`,
+          [orderId],
+        )
+        if (fullOrder?.email) {
+          const items = await query<any>(
+            `SELECT "productName", size, color, quantity, "unitPrice", "totalPrice"
+             FROM "OrderItem" WHERE "orderId" = $1 ORDER BY id`,
+            [orderId],
+          )
+          const emailOrder: EmailOrder = {
+            orderNumber: fullOrder.orderNumber,
+            customerName: fullOrder.customerName,
+            email: fullOrder.email,
+            phone: fullOrder.phone,
+            state: fullOrder.state ?? '',
+            city: fullOrder.city ?? '',
+            address: fullOrder.address ?? '',
+            subtotal: num(fullOrder.subtotal),
+            deliveryFee: num(fullOrder.deliveryFee),
+            discount: fullOrder.discount != null ? num(fullOrder.discount) : undefined,
+            total: num(fullOrder.total),
+            paymentMethod: fullOrder.paymentMethod,
+            status,
+          }
+          const emailItems: EmailOrderItem[] = items.map((it: any) => ({
+            productName: it.productName,
+            size: it.size ?? null,
+            color: it.color ?? null,
+            quantity: num(it.quantity),
+            unitPrice: num(it.unitPrice),
+            totalPrice: num(it.totalPrice),
+          }))
+          const settings = await queryOne<any>(
+            `SELECT "supportEmail" FROM "AdminSettings" WHERE id = 'singleton'`,
+          )
+          await sendOrderStatusUpdate(
+            emailOrder,
+            emailItems,
+            {
+              status,
+              note: note ?? null,
+              trackingNumber: trackingNumber ?? fullOrder.orderTracking ?? null,
+              carrier: fullOrder.carrier ?? null,
+            },
+            settings?.supportEmail ?? undefined,
+          )
+        }
+      } catch (e: any) {
+        console.error('[email] order status update error:', e?.message)
+      }
+    }
 
     await auditLog({
       actorId: user.id, action: 'order.update_status', entityType: 'Order', entityId: orderId,

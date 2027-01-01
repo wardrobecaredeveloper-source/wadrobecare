@@ -6,6 +6,7 @@ import { SettingsForm } from '@/components/admin/settings-form'
 import { AdminHeaderToolbar } from '@/components/admin/admin-header-toolbar'
 import { AdminSearchTrigger } from '@/components/admin/admin-search-trigger'
 import { query, queryOne } from '@/lib/db-pg'
+import { adminEmailDiagnostics } from '@/actions/admin'
 
 export const dynamic = 'force-dynamic'
 
@@ -18,6 +19,10 @@ export default async function AdminSettingsPage() {
   const admin = await requireAdmin()
   const perms = await getMyPermissionCodes()
   const settings = await getAdminSettings()
+
+  // Live email/notification config snapshot for the diagnostics card
+  const diagResult = await adminEmailDiagnostics().catch(() => null)
+  const emailDiag = diagResult?.ok ? (diagResult as any).diagnostics : null
 
   const myNotifications = await query('SELECT id, type, title, body, link, read, "createdAt" FROM "Notification" WHERE "recipientId" = $1 ORDER BY "createdAt" DESC LIMIT 20', [admin]);
   const notifs = myNotifications.map((n) => ({
@@ -37,7 +42,7 @@ export default async function AdminSettingsPage() {
         </div>
       }
     >
-      <SettingsForm initial={settings} />
+      <SettingsForm initial={settings} emailDiag={emailDiag} />
     </AdminLayout>
   )
 }

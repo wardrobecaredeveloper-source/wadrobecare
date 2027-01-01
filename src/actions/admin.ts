@@ -2012,3 +2012,57 @@ export async function adminDeleteServiceEnquiry(id: string) {
     return { ok: false, error: e?.message }
   }
 }
+
+// ============================================================
+// EMAIL — order-notification diagnostics + test send
+// ============================================================
+
+/**
+ * Read-only snapshot of the email configuration on THIS deployment:
+ * is the provider configured, what from-address is in use, where do
+ * new-order alerts go, and which base URL do email links point at.
+ * Never reveals secret values (only booleans / addresses).
+ */
+export async function adminEmailDiagnostics() {
+  await requireStaffWithPermission('settings.manage')
+  try {
+    const settings = await queryOne<any>(
+      `SELECT "supportEmail" FROM "AdminSettings" WHERE id = 'singleton'`,
+    )
+    const { emailDiagnostics } = await import('@/lib/email')
+    const diag = await emailDiagnostics(settings?.supportEmail ?? null)
+    return { ok: true, diagnostics: diag }
+  } catch (e: any) {
+    return { ok: false, error: e?.message }
+  }
+}
+
+/**
+ * Send a real test email through the same pipeline used for order
+ * confirmations — proves end-to-end delivery from this deployment.
+ */
+export async function adminSendTestEmail(to: string) {
+  const user = await requireStaffWithPermission('settings.manage')
+  try {
+    const target = String(to || '').trim()
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(target)) {
+      return { ok: false, error: 'Enter a valid email address.' }
+    }
+    const { sendTestEmail } = await import('@/lib/email')
+    const result = await sendTestEmail(target)
+    await auditLog({
+      actorId: user.id,
+      action: 'settings.email_test',
+      entityType: 'AdminSettings',
+      entityId: 'singleton',
+      after: { to: target, ok: result.ok, error: result.error ?? null },
+      description: `Test email to ${target}: ${result.ok ? 'sent' : `failed (${result.error})`}`,
+    })
+    if (!result.ok) {
+      return { ok: false, error: result.error ?? 'Send failed — check the provider configuration.' }
+    }
+    return { ok: true, id: result.id ?? null }
+  } catch (e: any) {
+    return { ok: false, error: e?.message }
+  }
+}

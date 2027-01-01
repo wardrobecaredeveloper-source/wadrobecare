@@ -2,7 +2,7 @@
 
 import { useState } from 'react'
 import { toast } from 'sonner'
-import { Loader2, Save } from 'lucide-react'
+import { Loader2, Save, SendHorizonal, CheckCircle2, XCircle } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -16,6 +16,7 @@ import {
 } from '@/components/ui/card'
 import { Separator } from '@/components/ui/separator'
 import { adminUpdateSettings } from '@/actions/store'
+import { adminSendTestEmail } from '@/actions/admin'
 
 type Settings = {
   whatsappNumber?: string | null
@@ -41,7 +42,18 @@ type Settings = {
   bankTransferInstructions?: string | null
 }
 
-export function SettingsForm({ initial }: { initial: Settings | null }) {
+type EmailDiag = {
+  provider: string
+  runtime: 'cloudflare-workers' | 'node'
+  resendConfigured: boolean
+  emailFrom: string
+  gmailConfigured: boolean
+  adminNotifyEmail: string | null
+  supportEmail: string | null
+  hostBaseUrl: string | null
+} | null
+
+export function SettingsForm({ initial, emailDiag }: { initial: Settings | null; emailDiag?: EmailDiag }) {
   const [saving, setSaving] = useState(false)
   const [whatsappNumber, setWhatsappNumber] = useState(initial?.whatsappNumber ?? '')
   const [whatsappEnabled, setWhatsappEnabled] = useState(initial?.whatsappEnabled ?? true)
@@ -72,6 +84,24 @@ export function SettingsForm({ initial }: { initial: Settings | null }) {
   const [bankTransferInstructions, setBankTransferInstructions] = useState(
     initial?.bankTransferInstructions ?? '',
   )
+  const [testTo, setTestTo] = useState('')
+  const [sendingTest, setSendingTest] = useState(false)
+
+  const handleTestSend = async () => {
+    const target = testTo.trim() || emailDiag?.supportEmail || emailDiag?.adminNotifyEmail || ''
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(target)) {
+      toast.error('Enter a valid email address to send the test to.')
+      return
+    }
+    setSendingTest(true)
+    const result = await adminSendTestEmail(target)
+    setSendingTest(false)
+    if (result.ok) {
+      toast.success(`Test email sent to ${target} — check the inbox (and spam folder).`)
+    } else {
+      toast.error(`Test failed: ${result.error ?? 'unknown error'} — copy this for support.`)
+    }
+  }
 
   const handleSave = async () => {
     setSaving(true)
@@ -409,6 +439,82 @@ export function SettingsForm({ initial }: { initial: Settings | null }) {
         </CardContent>
       </Card>
 
+      {/* Email diagnostics + test send */}
+      <Card>
+        <CardHeader className="border-b border-border">
+          <CardTitle className="font-display text-lg">Email &amp; Order Notifications — Status</CardTitle>
+          <CardDescription>
+            Live configuration on this deployment, and a test of the exact pipeline used for order emails
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="p-6 flex flex-col gap-4">
+          {emailDiag ? (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-3 text-sm">
+              <StatusRow
+                label="Provider"
+                value={`${emailDiag.provider} (${emailDiag.runtime === 'cloudflare-workers' ? 'Cloudflare Worker' : 'Node'})`}
+              />
+              <StatusRow
+                label="Resend API key"
+                ok={emailDiag.resendConfigured}
+                value={emailDiag.resendConfigured ? 'configured' : 'NOT configured — emails are skipped'}
+              />
+              <StatusRow label="From address" value={emailDiag.emailFrom} />
+              <StatusRow
+                label="Gmail fallback"
+                ok={emailDiag.gmailConfigured}
+                value={emailDiag.gmailConfigured ? 'available' : 'unavailable (normal on Workers)'}
+              />
+              <StatusRow
+                label="New-order alerts go to"
+                ok={!!(emailDiag.supportEmail || emailDiag.adminNotifyEmail)}
+                value={emailDiag.supportEmail || emailDiag.adminNotifyEmail || 'not set — owner alerts skipped'}
+              />
+              <StatusRow
+                label="Email links point to"
+                value={emailDiag.hostBaseUrl || 'NEXTAUTH_URL fallback'}
+              />
+            </div>
+          ) : (
+            <p className="text-sm text-muted-foreground">
+              Diagnostics unavailable — you may lack the settings.manage permission.
+            </p>
+          )}
+
+          <Separator />
+
+          <div className="flex flex-col gap-2">
+            <Label htmlFor="testEmailTo">Send a test email</Label>
+            <div className="flex flex-col sm:flex-row gap-2">
+              <Input
+                id="testEmailTo"
+                type="email"
+                value={testTo}
+                onChange={(e) => setTestTo(e.target.value)}
+                placeholder={emailDiag?.supportEmail || emailDiag?.adminNotifyEmail || 'you@example.com'}
+                className="sm:max-w-xs"
+              />
+              <Button onClick={handleTestSend} disabled={sendingTest} className="whitespace-nowrap">
+                {sendingTest ? (
+                  <>
+                    <Loader2 className="size-4 animate-spin" />
+                    Sending…
+                  </>
+                ) : (
+                  <>
+                    <SendHorizonal className="size-4" />
+                    Send test email
+                  </>
+                )}
+              </Button>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Goes through the same pipeline as order confirmations, payment receipts and delivery updates.
+            </p>
+          </div>
+        </CardContent>
+      </Card>
+
       {/* Save bar */}
       <div className="sticky bottom-4 flex justify-end">
         <div className="bg-card border border-border rounded-full shadow-md px-4 py-2 flex items-center gap-3">
@@ -430,6 +536,19 @@ export function SettingsForm({ initial }: { initial: Settings | null }) {
           </Button>
         </div>
       </div>
+    </div>
+  )
+}
+
+function StatusRow({ label, value, ok }: { label: string; value: string; ok?: boolean }) {
+  return (
+    <div className="flex items-start justify-between gap-3 border-b border-border/60 pb-2">
+      <span className="text-xs uppercase tracking-[0.12em] text-muted-foreground pt-0.5">{label}</span>
+      <span className="flex items-center gap-1.5 text-right text-sm font-medium">
+        {ok === true && <CheckCircle2 className="size-3.5 text-green-700 shrink-0" />}
+        {ok === false && <XCircle className="size-3.5 text-destructive shrink-0" />}
+        {value}
+      </span>
     </div>
   )
 }

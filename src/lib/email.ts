@@ -82,7 +82,36 @@ async function detectCloudflareWorkers(): Promise<boolean> {
 }
 
 function baseUrl(): string {
-  return (process.env.NEXTAUTH_URL || 'http://localhost:3000').replace(/\/+$/, '')
+  // Prefer the request host captured at send time (primeBaseUrl) — that way
+  // email buttons always match the domain the customer is shopping on
+  // (wardrobecare.com.ng), even when NEXTAUTH_URL points elsewhere.
+  if (_hostBaseUrl) return _hostBaseUrl
+  return (
+    process.env.NEXT_PUBLIC_SITE_URL ||
+    process.env.NEXTAUTH_URL ||
+    'http://localhost:3000'
+  ).replace(/\/+$/, '')
+}
+
+/**
+ * Capture the public base URL from the incoming request's host header.
+ * Called once at the top of sendEmail() — the single funnel every template
+ * flows through — so all email links match the domain the customer used.
+ * Safe anywhere (webhook routes, server actions); no-ops outside a request.
+ */
+let _hostBaseUrl: string | null = null
+export async function primeBaseUrl(): Promise<void> {
+  if (_hostBaseUrl) return
+  try {
+    const { headers } = await import('next/headers')
+    const h = await headers()
+    const host = h.get('x-forwarded-host')?.split(',')[0]?.trim() || h.get('host')
+    if (!host || /localhost|127\.0\.0\.1|\.local$/.test(host)) return
+    const proto = h.get('x-forwarded-proto')?.split(',')[0]?.trim() || 'https'
+    _hostBaseUrl = `${proto}://${host}`.replace(/\/+$/, '')
+  } catch {
+    // Not in a request context (e.g. a cron) — fall back to env-based baseUrl().
+  }
 }
 
 /**
@@ -111,6 +140,9 @@ export async function sendEmail(input: {
   text?: string
   replyTo?: string
 }): Promise<EmailSendResult> {
+  // Capture the request host so every link inside the templates below
+  // points at the storefront domain the customer actually shops on.
+  await primeBaseUrl()
   // Detect runtime by attempting to import the Workers-only module.
   // On Cloudflare Workers it succeeds; on Node/Vercel it throws.
   // We cache the result so we only pay the import cost once.
@@ -386,7 +418,9 @@ export async function sendOrderConfirmation(
   const payNote =
     order.paymentMethod === 'WHATSAPP'
       ? 'One of our stylists will contact you on WhatsApp to arrange payment and delivery.'
-      : 'Complete your payment via the secure Paystack checkout — you will receive a receipt the moment it succeeds.'
+      : order.paymentMethod === 'BANK_TRANSFER'
+        ? 'Kindly make your transfer using the bank details on your invoice — we will confirm and dispatch as soon as your payment lands.'
+        : 'Complete your payment via the secure Paystack checkout — you will receive a receipt the moment it succeeds.'
   const html = layout({
     title: `Thank you, ${order.customerName.split(' ')[0]} — your order is confirmed`,
     preheader: `Order ${order.orderNumber} received — ${naira(order.total)}`,
@@ -445,7 +479,101 @@ export async function sendPaymentReceipt(
 }
 
 // ────────────────────────────────────────────────────────────
-// 3. Shipping / tracking update (fires when admin adds tracking)
+// 3. Order status change (fires when admin moves an order through
+//    the fulfilment pipeline — Processing / Packed / Shipped /
+//    Out for delivery / Delivered / Cancelled)
+// ────────────────────────────────────────────────────────────
+
+/** Copy per status — title + one-line body. */
+function statusCopy(status: string): { title: string; line: string } {
+  switch (status) {
+    case 'PROCESSING':
+      return {
+        title: 'Your order is being prepared',
+        line: 'Our team is picking and packing your pieces right now — we will let you know the moment it leaves us.',
+      }
+    case 'PACKED':
+      return {
+        title: 'Your order is packed',
+        line: 'Everything is boxed up and waiting for dispatch. Expect the next update when it is on its way to you.',
+      }
+    case 'READY_FOR_DISPATCH':
+    case 'CONFIRMED':
+      return {
+        title: 'Your order is ready for dispatch',
+        line: 'Your parcel is packed and queued for dispatch. Our support line will follow up on WhatsApp with the delivery arrangement.',
+      }
+    case 'SHIPPED':
+      return {
+        title: 'Your order is on the way',
+        line: 'Your parcel has left our studio and is on its way to you. Expected delivery: 2–5 business days depending on your location.',
+      }
+    case 'OUT_FOR_DELIVERY':
+      return {
+        title: 'Your order is out for delivery',
+        line: 'Your parcel is with the delivery rider today — please keep your phone reachable so the rider can reach you.',
+      }
+    case 'DELIVERED':
+      return {
+        title: 'Delivered — thank you for shopping with us',
+        line: 'Your order has been delivered. If anything is not as expected, reply to this email within 48 hours and we will make it right.',
+      }
+    case 'CANCELLED':
+      return {
+        title: 'Your order has been cancelled',
+        line: 'This order has been cancelled on our side. If you were not expecting this or believe it is a mistake, reply to this email straight away.',
+      }
+    default:
+      return { title: 'Update on your order', line: `Status: ${status}.` }
+  }
+}
+
+export async function sendOrderStatusUpdate(
+  order: EmailOrder,
+  items: EmailOrderItem[],
+  update: { status: string; note?: string | null; trackingNumber?: string | null; carrier?: string | null },
+  replyTo?: string,
+): Promise<EmailSendResult> {
+  const copy = statusCopy(update.status)
+  const trackingBlock = update.trackingNumber
+    ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:20px 0;background:${C.paper};border:1px solid ${C.line};">
+        <tr><td style="padding:16px 20px;font-family:Helvetica,Arial,sans-serif;font-size:13px;color:${C.muted};">
+          <strong style="color:${C.ink};letter-spacing:1px;">TRACKING</strong><br>
+          ${update.carrier ? `${escapeHtml(update.carrier)} &nbsp;&middot;&nbsp; ` : ''}
+          <span style="color:${C.ink};font-size:15px;">${escapeHtml(update.trackingNumber)}</span>
+        </td></tr>
+      </table>`
+    : ''
+  const noteBlock = update.note
+    ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:20px 0;background:${C.paper};border:1px solid ${C.line};">
+        <tr><td style="padding:16px 20px;font-family:Helvetica,Arial,sans-serif;font-size:13px;line-height:20px;color:${C.muted};">
+          <strong style="color:${C.ink};letter-spacing:1px;">NOTE FROM OUR TEAM</strong><br>
+          ${escapeHtml(update.note)}
+        </td></tr>
+      </table>`
+    : ''
+  const html = layout({
+    title: copy.title,
+    preheader: `Order ${order.orderNumber} — ${copy.title}`,
+    body: `
+      ${orderBadge(order.orderNumber)}
+      ${paragraph(copy.line)}
+      ${trackingBlock}
+      ${noteBlock}
+      ${items.length ? itemsTable(items) : ''}
+      ${button(`${baseUrl()}/track-order`, 'TRACK YOUR ORDER')}
+    `,
+  })
+  return sendEmail({
+    to: order.email,
+    subject: `${copy.title} — order ${order.orderNumber}`,
+    html,
+    replyTo,
+  })
+}
+
+// ────────────────────────────────────────────────────────────
+// 4. Shipping / tracking update (fires when admin adds tracking)
 // ────────────────────────────────────────────────────────────
 
 export async function sendTrackingUpdate(
@@ -483,7 +611,7 @@ export async function sendTrackingUpdate(
 }
 
 // ────────────────────────────────────────────────────────────
-// 4. Refund confirmation (fires after a successful refund)
+// 5. Refund confirmation (fires after a successful refund)
 // ────────────────────────────────────────────────────────────
 
 export async function sendRefundConfirmation(
@@ -512,7 +640,7 @@ export async function sendRefundConfirmation(
 }
 
 // ────────────────────────────────────────────────────────────
-// 5. Internal new-order alert (to the store owner)
+// 6. Internal new-order alert (to the store owner)
 // ────────────────────────────────────────────────────────────
 
 export async function notifyAdminNewOrder(
@@ -546,7 +674,7 @@ export async function notifyAdminNewOrder(
 }
 
 // ────────────────────────────────────────────────────────────
-// 6. Service enquiry alert (to the store owner)
+// 7. Service enquiry alert (to the store owner)
 // ────────────────────────────────────────────────────────────
 
 export async function notifyAdminServiceEnquiry(input: {
@@ -612,7 +740,7 @@ export async function notifyAdminServiceEnquiry(input: {
 }
 
 // ────────────────────────────────────────────────────────────
-// 7. Sale/Deal campaign approval workflow alerts
+// 8. Sale/Deal campaign approval workflow alerts
 //    (merchandiser submits → owner approves, or sends back)
 // ────────────────────────────────────────────────────────────
 
@@ -861,6 +989,65 @@ export async function sendVerificationSuccessEmail(input: {
   return sendEmail({
     to: input.to,
     subject: 'Your Wardrobecare account is verified',
+    html,
+  })
+}
+
+// ────────────────────────────────────────────────────────────
+// 9. Diagnostics + admin test send
+//    (order-notification health: is the provider configured on
+//     this deployment, and can it actually deliver?)
+// ────────────────────────────────────────────────────────────
+
+export type EmailDiagnostics = {
+  provider: string                  // resolved provider preference
+  runtime: 'cloudflare-workers' | 'node'
+  resendConfigured: boolean         // RESEND_API_KEY present
+  emailFrom: string                 // from address in use
+  gmailConfigured: boolean          // legacy SMTP fallback usable
+  adminNotifyEmail: string | null   // ADMIN_NOTIFY_EMAIL env
+  supportEmail: string | null       // AdminSettings.supportEmail (passed in)
+  hostBaseUrl: string | null         // request-host base captured for links
+}
+
+/** Read-only config snapshot — never reveals secret values. */
+export async function emailDiagnostics(supportEmail?: string | null): Promise<EmailDiagnostics> {
+  if (_runtimeCache === undefined) {
+    _runtimeCache = await detectCloudflareWorkers()
+  }
+  let gmailOk = false
+  try {
+    const { gmailConfigured } = await import('@/lib/gmail')
+    gmailOk = !!gmailConfigured()
+  } catch {
+    gmailOk = false
+  }
+  return {
+    provider: (process.env.EMAIL_PROVIDER || (_runtimeCache ? 'resend' : 'gmail')).toLowerCase(),
+    runtime: _runtimeCache ? 'cloudflare-workers' : 'node',
+    resendConfigured: emailConfigured(),
+    emailFrom: fromAddress(),
+    gmailConfigured: gmailOk,
+    adminNotifyEmail: process.env.ADMIN_NOTIFY_EMAIL || null,
+    supportEmail: supportEmail || null,
+    hostBaseUrl: _hostBaseUrl,
+  }
+}
+
+/** Admin-triggered test email — proves the pipeline end-to-end. */
+export async function sendTestEmail(to: string): Promise<EmailSendResult> {
+  const html = layout({
+    title: 'Test email — order notifications',
+    preheader: 'This is a test of the Wardrobecare order notification pipeline',
+    body: `
+      ${paragraph('This is a test message sent from the Wardrobecare admin console. It proves that the email pipeline used for order confirmations, payment receipts and delivery updates is configured and delivering on this deployment.')}
+      ${paragraph('If you received this, order notification emails will reach your customers too.')}
+      ${button(`${baseUrl()}/track-order`, 'VIEW TRACK ORDER PAGE')}
+    `,
+  })
+  return sendEmail({
+    to,
+    subject: 'Wardrobecare test email — order notification pipeline',
     html,
   })
 }
